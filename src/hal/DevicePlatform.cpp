@@ -7,6 +7,7 @@
 //
 // Settings: Arduino Preferences (NVS), namespace "chaoswatch", key "cfg".
 #include "DevicePlatform.h"
+#include <string.h>
 #include <M5Unified.h>
 #ifdef CW_LAUNCHER
 #include "../launcher/back.h"
@@ -19,6 +20,7 @@ static const char* kNvsKey = "cfg";
 
 void DevicePlatform::begin(MicRecorder* mic) {
   mic_ = mic;
+  pmux_ = xSemaphoreCreateMutex();
   prefsOk_ = prefs_.begin(kNvsNamespace, false);
   if (!prefsOk_) Serial.println("[nvs] Preferences.begin FAILED");
   vibAvailable_ = (M5.Power.getPowerOutputCaps() & m5::Power_Class::cap_set_vibration) != 0;
@@ -50,15 +52,15 @@ void DevicePlatform::vibrate(int ms, uint8_t strength) {
   vibOn_ = true;
 }
 
+// Requests only copy the data (any task, under the App lock); the flash write happens in flush() on the loop task.
 void DevicePlatform::saveSettings(const void* data, int len) {
-  if (!prefsOk_ || !data || len <= 0) return;
-  // Avoid needless flash wear: only write when the blob changed.
-  size_t cur = prefs_.isKey(kNvsKey) ? prefs_.getBytesLength(kNvsKey) : 0;
-  if (cur == (size_t)len && len <= 256) {
-    uint8_t old[256];
-    if (prefs_.getBytes(kNvsKey, old, (size_t)len) == (size_t)len && memcmp(old, data, (size_t)len) == 0) return;
-  }
-  prefs_.putBytes(kNvsKey, data, (size_t)len);
+  if (!data || len <= 0 || len > (int)sizeof cfgBuf_ || !pmux_) return;
+  xSemaphoreTake(pmux_, portMAX_DELAY);
+  memcpy(cfgBuf_, data, (size_t)len);
+  cfgLen_ = len;
+  cfgPending_ = true;
+  cfgDueMs_ = millis() + kCoalesceMs;
+  xSemaphoreGive(pmux_);
 }
 
 int DevicePlatform::loadSettings(void* data, int maxLen) {
@@ -68,13 +70,48 @@ int DevicePlatform::loadSettings(void* data, int maxLen) {
   return (int)prefs_.getBytes(kNvsKey, data, n);
 }
 
-// GRID clips: own NVS key (the cfg blob stays small). Written only when the bytes changed.
+// GRID clips: own NVS key (the cfg blob stays small). Deferred like saveSettings().
 void DevicePlatform::saveBlob(const char* key, const void* data, int len) {
-  if (!prefsOk_ || !key || !data || len <= 0 || len > 4000) return;
-  static uint8_t old[4000];
-  size_t cur = prefs_.isKey(key) ? prefs_.getBytesLength(key) : 0;
-  if (cur == (size_t)len && prefs_.getBytes(key, old, (size_t)len) == (size_t)len && memcmp(old, data, (size_t)len) == 0) return;
-  prefs_.putBytes(key, data, (size_t)len);
+  if (!key || !data || len <= 0 || len > (int)sizeof blobBuf_ || !pmux_) return;
+  xSemaphoreTake(pmux_, portMAX_DELAY);
+  strncpy(blobKey_, key, sizeof blobKey_ - 1);
+  blobKey_[sizeof blobKey_ - 1] = 0;
+  memcpy(blobBuf_, data, (size_t)len);
+  blobLen_ = len;
+  blobPending_ = true;
+  blobDueMs_ = millis() + kCoalesceMs;
+  xSemaphoreGive(pmux_);
+}
+
+// Loop task, outside the App lock. Writes only when the bytes changed (flash wear).
+void DevicePlatform::flush(uint32_t nowMs) {
+  if (!pmux_) return;
+  static uint8_t cfg[256], blob[4000], old[4000];
+  static char key[16];
+  int cfgLen = 0, blobLen = 0;
+  bool launch = false;
+  xSemaphoreTake(pmux_, portMAX_DELAY);
+  bool cfgDue = cfgPending_ && ((int32_t)(nowMs - cfgDueMs_) >= 0 || launchReq_);
+  bool blobDue = blobPending_ && ((int32_t)(nowMs - blobDueMs_) >= 0 || launchReq_);
+  if (cfgDue) { memcpy(cfg, cfgBuf_, (size_t)cfgLen_); cfgLen = cfgLen_; cfgPending_ = false; }
+  if (blobDue) { memcpy(blob, blobBuf_, (size_t)blobLen_); memcpy(key, blobKey_, sizeof key); blobLen = blobLen_; blobPending_ = false; }
+  launch = launchReq_;
+  xSemaphoreGive(pmux_);
+  if (prefsOk_ && cfgLen > 0) {
+    size_t cur = prefs_.isKey(kNvsKey) ? prefs_.getBytesLength(kNvsKey) : 0;
+    bool same = cur == (size_t)cfgLen && prefs_.getBytes(kNvsKey, old, (size_t)cfgLen) == (size_t)cfgLen && memcmp(old, cfg, (size_t)cfgLen) == 0;
+    if (!same) prefs_.putBytes(kNvsKey, cfg, (size_t)cfgLen);
+  }
+  if (prefsOk_ && blobLen > 0) {
+    size_t cur = prefs_.isKey(key) ? prefs_.getBytesLength(key) : 0;
+    bool same = cur == (size_t)blobLen && prefs_.getBytes(key, old, (size_t)blobLen) == (size_t)blobLen && memcmp(old, blob, (size_t)blobLen) == 0;
+    if (!same) prefs_.putBytes(key, blob, (size_t)blobLen);
+  }
+#ifdef CW_LAUNCHER
+  if (launch) cwlauncher::backToLauncher();  // stops the speaker, then asks the launcher to boot (does not return)
+#else
+  (void)launch;
+#endif
 }
 
 int DevicePlatform::loadBlob(const char* key, void* data, int maxLen) {
@@ -94,7 +131,11 @@ bool DevicePlatform::canReturnToLauncher() const {
 
 void DevicePlatform::returnToLauncher() {
 #ifdef CW_LAUNCHER
-  cwlauncher::backToLauncher();  // stops the speaker, then asks the launcher to boot (does not return)
+  // the switch (partition table / boot flag writes) is flash work: flush() does it on the loop task after the pending saves
+  if (!pmux_) return;
+  xSemaphoreTake(pmux_, portMAX_DELAY);
+  launchReq_ = true;
+  xSemaphoreGive(pmux_);
 #endif
 }
 

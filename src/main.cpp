@@ -56,6 +56,7 @@ struct AppLock {
   ~AppLock() { xSemaphoreGive(g_appMutex); }
 };
 static uint32_t g_inputPolls = 0, g_inputMaxUs = 0;
+static TaskHandle_t g_inputTask = nullptr;
 static void inputTask(void*) {
   TickType_t wake = xTaskGetTickCount();
   for (;;) {
@@ -106,7 +107,8 @@ void setup() {
   g_input.begin(g_display.originX(), g_display.originY());
   g_audio.begin(&g_engine);            // start streaming last, once the engine is configured
   g_appMutex = xSemaphoreCreateMutex();
-  xTaskCreatePinnedToCore(inputTask, "cw_input", 4096, nullptr, 2, nullptr, 1);
+  // 8 KB internal-RAM stack (the default allocator): nothing here may touch flash (see DevicePlatform::flush)
+  xTaskCreatePinnedToCore(inputTask, "cw_input", 8192, nullptr, 2, &g_inputTask, 1);
 
   g_fpsWindowStart = g_lastFrameMs = millis();
   g_nextLogMs = g_fpsWindowStart + kLogPeriodMs;
@@ -143,6 +145,8 @@ void loop() {
     g_app.update(now);
     snap = g_app.model();
   }
+  g_platform.flush(now);  // deferred NVS writes / launcher switch: flash work belongs on this task, outside the lock
+
   // ---- render (retained mode: only what changed is drawn) + push ------------------------------------
   uint32_t tr = micros();
   cw::TileGfx& tg = g_display.gfx();
@@ -187,6 +191,7 @@ void loop() {
           (unsigned long)g_sumTwoPass, (unsigned long)g_frames, (unsigned long)(g_sumPass1 / g_frames), (unsigned long)(g_sumPass2 / g_frames),
           (unsigned long)(g_sumCmds / g_frames), (unsigned long)(g_sumRects / g_frames), (unsigned long)(g_sumExec / g_frames),
           (unsigned long)(g_sumSkip / g_frames), (unsigned long)g_inputPolls, (unsigned long)g_inputMaxUs);
+      Serial.printf("[stack] input task free %u B, loop task free %u B\n", (unsigned)(g_inputTask ? uxTaskGetStackHighWaterMark(g_inputTask) : 0), (unsigned)uxTaskGetStackHighWaterMark(nullptr));
       Serial.printf(
           "[draw] full-draw calls (first pass) screen %lu px %lu line %lu rect %lu rrect %lu circ %lu tri %lu arc %lu | area Kpx screen %lu rect %lu rrect %lu circ %lu tri %lu arc %lu\n",
           (unsigned long)(g_sumCalls[cw::TileGfx::P_SCREEN] / g_frames), (unsigned long)(g_sumCalls[cw::TileGfx::P_PIXEL] / g_frames),
