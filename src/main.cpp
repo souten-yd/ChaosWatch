@@ -20,6 +20,7 @@ SET_LOOP_TASK_STACK_SIZE(24 * 1024);
 #include "hal/HalConfig.h"
 #include "hal/InputHal.h"
 #include "hal/MicRecorder.h"
+#include "hal/ScreenShot.h"
 
 #ifdef CW_LAUNCHER
 #include "launcher/back.h"
@@ -69,18 +70,28 @@ void setup() {
   cfg.internal_imu = true;
   cfg.internal_mic = true;
   cfg.internal_spk = true;
-  cfg.pmic_button = true;  // BtnPWR via M5PM1
+  cfg.pmic_button = true;  // BtnPWR via the PMIC (StopWatch: M5PM1, CoreS3: AXP2101 getPekPress, M5Unified.inl update(): _use_pmic_button)
   M5.begin(cfg);
   // 電源の横の緑のライトを消す（利用者 2026-12-05「ChaosWatch 電源横のライト消して」）。M5Unified は StopWatch の起動で
   // M5PM1 の LED_EN を入れる。ControlDeck コンパニオンと同じ消し方
-  M5.Power.M5pm1.setLedEnLevel(false);
+#ifndef CW_BOARD_CORES3
+  M5.Power.M5pm1.setLedEnLevel(false);  // StopWatch only (the CoreS3 has an AXP2101 and no such LED)
+#endif
 
   Serial.println();
+#ifdef CW_BOARD_CORES3
+  Serial.println("ChaosWatch CW-01 (M5Stack CoreS3 port)");
+  if (M5.getBoard() != m5::board_t::board_M5StackCoreS3 && M5.getBoard() != m5::board_t::board_M5StackCoreS3SE) {
+    Serial.printf("[boot] WARNING: board id %d is not M5StackCoreS3 (%d)\n", (int)M5.getBoard(),
+                  (int)m5::board_t::board_M5StackCoreS3);
+  }
+#else
   Serial.println("ChaosWatch CW-01");
   if (M5.getBoard() != m5::board_t::board_M5StopWatch) {
     Serial.printf("[boot] WARNING: board id %d is not M5StopWatch (%d)\n", (int)M5.getBoard(),
                   (int)m5::board_t::board_M5StopWatch);
   }
+#endif
   Serial.printf("[boot] heap %u, psram %u (total %u)\n", (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getFreePsram(), (unsigned)ESP.getPsramSize());
 
@@ -139,8 +150,12 @@ void loop() {
   tg.frame([&] { cw::renderUi(tg, snap); });
   uint32_t flushUs = g_display.takeFlushUs();  // the panel flushes happen inside frame(): one per redrawn rectangle
   uint32_t renderUs = micros() - tr - flushUs;  // drawing into the framebuffer (and recording) without the flush
+#ifdef CW_BOARD_CORES3
+  g_display.drawBands(snap, g_input.heldMask());  // key bands: painted only when their content changed
+#endif
   M5.update();
   g_input.pollFast(g_app);  // read the touch once more right after the push
+  serviceShot();            // serial "shot" -> dump the LCD (tools/serial_shot.py); here, so it never races the drawing
 
   // ---- stats ----------------------------------------------------------------------------
   uint32_t frameUs = micros() - t0;

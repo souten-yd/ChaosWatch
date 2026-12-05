@@ -16,12 +16,26 @@ bool DisplayHal::begin() {
   M5.Display.setBrightness(kBrightness);
   M5.Display.fillScreen(TFT_BLACK);
 
+#ifdef CW_BOARD_CORES3
+  // 240x240 RGB565 canvas for the shrunk picture: internal RAM first (the drawing is read-modify-write heavy), PSRAM if that fails.
+  canvas_.setColorDepth(16);
+  canvas_.setPsram(false);
+  bool inInternal = canvas_.createSprite(240, 240) != nullptr;
+  if (!inInternal) {
+    canvas_.setPsram(true);
+    if (!canvas_.createSprite(240, 240)) Serial.println("[disp] 240x240 canvas alloc FAILED");
+  }
+  canvas_.fillScreen(TFT_BLACK);
+  ox_ = oy_ = 0;
+  bandR_.invalidate();
+#else
   // Center the 466x466 picture on the panel (M5GFX: 468x468 with x offset 6).
   ox_ = (M5.Display.width() - kCanvasW) / 2;
   oy_ = (M5.Display.height() - kCanvasH) / 2;
   if (ox_ < 0) ox_ = 0;
   if (oy_ < 0) oy_ = 0;
   raw_.setOrigin(ox_, oy_);
+#endif
 
   // command buffer of the retained-mode frame (PSRAM, 36 B per drawing call)
   constexpr int kCmds = 4096;
@@ -35,8 +49,13 @@ bool DisplayHal::begin() {
   } else {
     Serial.println("[disp] retained mode OFF (build switch CW_RETAINED=0): every frame is drawn in full");
   }
+#ifdef CW_BOARD_CORES3
+  Serial.printf("[disp] CoreS3 panel %dx%d, picture %dx%d shrunk x%.3f into a 240x240 canvas (%s) pushed at x=40, key bands left / right\n",
+                (int)M5.Display.width(), (int)M5.Display.height(), kCanvasW, kCanvasH, (double)cw::rect::kScale, inInternal ? "internal RAM" : "PSRAM");
+#else
   Serial.printf("[disp] panel %dx%d, picture %dx%d at (%d,%d), drawn straight into the panel framebuffer\n", (int)M5.Display.width(),
                 (int)M5.Display.height(), kCanvasW, kCanvasH, ox_, oy_);
+#endif
   return true;
 }
 

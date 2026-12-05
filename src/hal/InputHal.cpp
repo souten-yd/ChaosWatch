@@ -38,6 +38,23 @@ void InputHal::poll(cw::App& app, uint32_t nowMs) {
 // Up to 2 fingers are forwarded (CST9217 units report 2 points; CST820 units report 1 and drop the
 // reading while two fingers are down - M5GFX Touch_CST816S treats a count > 1 as a bad read).
 void InputHal::pollTouch(cw::App& app) {
+#ifdef CW_BOARD_CORES3
+  // CoreS3: FT6336 (M5GFX Touch_FT5x06, x 0..319 / y 0..239 = LCD pixels, 2 points). The key bands and the dial's edge cells are
+  // handled by cw::rect::Router: dial touches in picture coordinates, bezel cells as touches at the ring button centres, A / B keys.
+  cw::rect::RawPt raw[2];
+  int n = 0;
+  if (touchOk_) {
+    int count = M5.Touch.getCount();
+    if (count >= 2 && !multiSeen_) { multiSeen_ = true; Serial.println("[input] 2-point touch seen"); }
+    for (int i = 0; i < count && n < 2; ++i) {
+      const auto& d = M5.Touch.getDetail(i);
+      if (!d.isPressed()) continue;
+      raw[n++] = {(int)d.id, (int)d.x, (int)d.y};
+    }
+  }
+  router_.feed(app, raw, n);
+  return;
+#else
   cw::App::TouchPt pts[2];
   int n = 0;
   if (touchOk_) {
@@ -56,13 +73,16 @@ void InputHal::pollTouch(cw::App& app) {
     if (n) { lastX_ = pts[0].x; lastY_ = pts[0].y; }
   }
   app.onTouches(pts, n);
+#endif
 }
 
 void InputHal::pollKeys(cw::App& app) {
+#ifndef CW_BOARD_CORES3  // CoreS3 has no A / B buttons: the yellow / blue bands are the keys (Router). BtnPWR = AXP2101 key
   if (M5.BtnA.wasPressed()) app.onKey(cw::Key::A, true);
   if (M5.BtnA.wasReleased()) app.onKey(cw::Key::A, false);
   if (M5.BtnB.wasPressed()) app.onKey(cw::Key::B, true);
   if (M5.BtnB.wasReleased()) app.onKey(cw::Key::B, false);
+#endif
   if (M5.BtnPWR.wasClicked()) {
     app.onKey(cw::Key::PWR, true);
     app.onKey(cw::Key::PWR, false);

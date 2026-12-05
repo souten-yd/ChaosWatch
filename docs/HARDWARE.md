@@ -144,3 +144,22 @@ device then waits in download mode. Upload again, then press reset or power-cycl
 | Frame rate | Full-frame push is about 11 ms of QSPI plus the PSRAM copy. Heavy UI frames plus PSRAM contention with the audio task could drop below 40 fps. Watch `[stat]`. |
 | Power key | `BtnPWR` only reports click/hold (from the PMIC), not raw edges. A click is delivered to the App as DOWN+UP in the same frame. A long hold is handled by the PMIC (power off). |
 | Audio underruns | `[stat] underrun` counts times the speaker queue was empty. If it rises, increase `kSpeakerDmaBufCount` or check `maxRender` (must stay well below 8000 µs per 256-sample block). |
+
+## 11. M5Stack CoreS3 port (`pio run -e m5stack-cores3`, `-DCW_BOARD_CORES3=1`)
+
+Same engine / app / UI; only the HAL differs (M5Unified 0.3.1 sources: `M5Unified.inl` board tables, `M5GFX.cpp` `Panel_M5StackCoreS3_T`, `Touch_M5StackCoreS3`).
+
+| Item | CoreS3 |
+|---|---|
+| Display | ILI9342C 320×240 SPI (no panel framebuffer, MISO shared on GPIO35, readable → `shot` works); touch FT6336 (M5GFX `Touch_FT5x06`), 2 points, x 0..319 / y 0..239 |
+| Memory | ESP32-S3, 8 MB **QSPI** PSRAM (`qio_qspi`, not OPI), 16 MB flash, `default_16MB.csv` (app0 0x10000 / app1 0x650000 each 0x640000) |
+| Audio | AW88298 speaker (I2S1, BCK 34 / WS 33 / DOUT 13, magnification 4), ES7210 mic (I2S1 too, DIN 14) → speaker and mic share the I2S port, so `MicRecorder`'s speaker-end → mic-begin → speaker-begin sequence is required (and is what it does) |
+| Keys | no A / B buttons: yellow / blue bands on the touch screen; power key = AXP2101 `getPekPress` → `BtnPWR.wasClicked()` → `Key::PWR` |
+| Haptics / LED | none (`vibrate()` is a no-op, the M5PM1 LED call is StopWatch-only) |
+| IMU | BMI270; axes not remapped by M5Unified (tilt sign is a provisional default, see `HalConfig.h`) |
+
+Picture: the 466 picture is shrunk by `gfx/ScaledGfx.h` (s = 240/410, the 410 px square around the centre) into a 240×240 canvas and
+pushed to the LCD at x = 40 (`src/hal/GfxCanvasLcd.h`); TileGfx works unchanged in 466 space. The two 40 px bands hold the four bezel
+buttons (2 per side) and the A / B keys (`ui/RectLayout.h`, tests `host/cores3_test.cpp`). Preview: `ui_preview <dir> cores3`.
+"Back" = boot the other OTA slot (`DevicePlatform::returnToLauncher`) when it holds a valid app.
+Screen grab for checks: `tools/serial_shot.py /dev/ttyACM0 out.png` (sends `shot`, works on both boards).

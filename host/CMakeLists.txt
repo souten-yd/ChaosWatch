@@ -61,6 +61,9 @@ target_link_libraries(perf_demo chaoscore)
 add_executable(sample_demo sample_demo.cpp)
 target_link_libraries(sample_demo chaoscore)
 
+add_executable(cores3_test cores3_test.cpp)
+target_link_libraries(cores3_test chaoscore)
+
 add_executable(app_sim app_sim.cpp)
 target_link_libraries(app_sim chaoscore)
 
@@ -78,6 +81,8 @@ add_test(NAME tile_cache COMMAND tile_demo)
 add_test(NAME organ_quality COMMAND organ_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME sound_library COMMAND library_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME features COMMAND features_demo)
+add_test(NAME cores3_layout COMMAND cores3_test)
+add_test(NAME cores3_preview COMMAND ui_preview ${CMAKE_CURRENT_BINARY_DIR}/out/ui cores3)
 set_tests_properties(engine_smoke PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
 
 # Renders every theme x mode x overlay, the SMOOTH/STEPPED GIFs and the contact sheet.

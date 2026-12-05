@@ -64,7 +64,7 @@ class GfxM5 : public cw::Gfx {
     }
   }
 
- private:
+ protected:  // (GfxCanvasLcd derives from this)
   lgfx::LGFXBase& d_;
   int ox_ = 0, oy_ = 0;
   uint32_t flushUs_ = 0, flushes_ = 0;

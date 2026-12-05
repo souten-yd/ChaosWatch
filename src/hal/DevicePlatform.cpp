@@ -12,6 +12,10 @@
 #ifdef CW_LAUNCHER
 #include "../launcher/back.h"
 #endif
+#ifdef CW_BOARD_CORES3
+#include <esp_ota_ops.h>
+#include <esp_system.h>
+#endif
 
 namespace cwhal {
 
@@ -22,8 +26,21 @@ void DevicePlatform::begin(MicRecorder* mic) {
   mic_ = mic;
   prefsOk_ = prefs_.begin(kNvsNamespace, false);
   if (!prefsOk_) Serial.println("[nvs] Preferences.begin FAILED");
+#ifdef CW_BOARD_CORES3
+  vibAvailable_ = false;  // the CoreS3 has no vibration motor: vibrate() does nothing
+  // The other OTA slot holds the original companion firmware when this app was installed over it. Checked once, here.
+  const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
+  esp_app_desc_t desc;
+  if (other && esp_ota_get_partition_description(other, &desc) == ESP_OK) {
+    esp_ota_img_states_t st;
+    bool bad = esp_ota_get_state_partition(other, &st) == ESP_OK && (st == ESP_OTA_IMG_INVALID || st == ESP_OTA_IMG_ABORTED);
+    if (!bad) { backPart_ = other; Serial.printf("[ota] other slot %s holds an app (%s %s): \"back to launcher\" is available\n", other->label, desc.project_name, desc.version); }
+  }
+  if (!backPart_) Serial.println("[ota] no valid app in the other OTA slot: no way back");
+#else
   vibAvailable_ = (M5.Power.getPowerOutputCaps() & m5::Power_Class::cap_set_vibration) != 0;
   if (!vibAvailable_) Serial.println("[haptic] no vibration capability reported");
+#endif
 }
 
 void DevicePlatform::tick(uint32_t nowMs) {
@@ -102,6 +119,20 @@ void DevicePlatform::flush(uint32_t nowMs) {
 #ifdef CW_LAUNCHER
   if (launchReq_) cwlauncher::backToLauncher();  // stops the speaker, then asks the launcher to boot (does not return)
 #endif
+#ifdef CW_BOARD_CORES3
+  if (launchReq_ && backPart_) {
+    // after the pending NVS writes above: stop the speaker, boot the other OTA slot (the original firmware), restart
+    M5.Speaker.stop();
+    M5.Speaker.end();
+    if (esp_ota_set_boot_partition(backPart_) == ESP_OK) {
+      Serial.printf("[ota] booting %s\n", backPart_->label);
+      Serial.flush();
+      esp_restart();
+    }
+    Serial.println("[ota] esp_ota_set_boot_partition FAILED");
+    launchReq_ = false;
+  }
+#endif
 }
 
 int DevicePlatform::loadBlob(const char* key, void* data, int maxLen) {
@@ -114,13 +145,15 @@ int DevicePlatform::loadBlob(const char* key, void* data, int maxLen) {
 bool DevicePlatform::canReturnToLauncher() const {
 #ifdef CW_LAUNCHER
   return true;
+#elif defined(CW_BOARD_CORES3)
+  return backPart_ != nullptr;
 #else
   return false;
 #endif
 }
 
 void DevicePlatform::returnToLauncher() {
-#ifdef CW_LAUNCHER
+#if defined(CW_LAUNCHER) || defined(CW_BOARD_CORES3)
   // the switch (partition table / boot flag writes) is flash work: flush() does it on the loop task after the pending saves
   launchReq_ = true;
 #endif
