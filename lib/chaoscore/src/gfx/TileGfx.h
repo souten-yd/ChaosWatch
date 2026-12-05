@@ -31,6 +31,7 @@ class TileGfx : public Gfx {
     uint32_t secCalls[SEC_COUNT] = {}, secTri[SEC_COUNT] = {}, secArea[SEC_COUNT] = {};  // first pass: calls / triangles / covered pixels per section
     uint32_t pass1Us = 0, pass2Us = 0, skipped = 0, executed = 0;  // replay: calls skipped / executed
     int cmds = 0, rects = 0;        // recorded calls, clip rectangles replayed
+    uint32_t pushPx = 0; int pushRects = 0;  // pixels / rectangles flushed to the panel this frame
     int passes = 0;                 // 1 = one full draw, 2 = hash pass + clipped / full draw
     int dirtyTiles = 0;
   };
@@ -70,8 +71,11 @@ class TileGfx : public Gfx {
       for (int i = 0; i < kTiles; ++i) hash_[i] = 2166136261u;
       mode_ = M_FULL; st_.passes = 1;
       st_.pass1Us = st_.pass2Us = 0; st_.cmds = 0;
+      in_.beginBatch();
       draw();
       flush(sec_);
+      in_.endBatch();  // the device flushes the whole screen here
+      st_.pushPx = 466u * 466u; st_.pushRects = 1;
       analyze();
     }
     memcpy(prev_, hash_, sizeof prev_);
@@ -178,23 +182,38 @@ class TileGfx : public Gfx {
     return true;
   }
 
-  // Group the changed tiles into at most maxRects pixel rectangles (connected groups with 2 tiles of slack, bounding box each;
-  // overlapping boxes are merged; if there are still more than maxRects, one box around everything). Used both to replay the
-  // recorded calls and to push the panel: a panel flush costs in proportion to the box it covers, so scattered changes go out as
-  // several small flushes instead of one big one.
+  // Group the changed tiles into at most maxRects pixel rectangles. Connected groups of changed tiles (1 tile of slack) get a
+  // bounding box; a box that is mostly empty (area > 2x the changed tiles inside) is split, recursively, along an empty row /
+  // column (or its middle); if more than maxRects remain, one box around everything. A panel flush costs in proportion to
+  // the box it covers, so scattered changes go out as several small flushes instead of one big one.
  public:
   struct PixRect { int x0, y0, x1, y1; };
+ private:
+  struct TR { int x0, y0, x1, y1; };  // in tiles
+  int dirtyIn(const TR& r) const {
+    int c = 0;
+    for (int ty = r.y0; ty <= r.y1; ++ty) for (int tx = r.x0; tx <= r.x1; ++tx) c += dirty_[ty * kTilesX + tx] ? 1 : 0;
+    return c;
+  }
+  bool rowClean(const TR& r, int ty) const { for (int tx = r.x0; tx <= r.x1; ++tx) if (dirty_[ty * kTilesX + tx]) return false; return true; }
+  bool colClean(const TR& r, int tx) const { for (int ty = r.y0; ty <= r.y1; ++ty) if (dirty_[ty * kTilesX + tx]) return false; return true; }
+  TR trim(const TR& r) const {
+    TR t = {kTilesX, kTilesY, -1, -1};
+    for (int ty = r.y0; ty <= r.y1; ++ty) for (int tx = r.x0; tx <= r.x1; ++tx)
+      if (dirty_[ty * kTilesX + tx]) { if (tx < t.x0) t.x0 = tx; if (tx > t.x1) t.x1 = tx; if (ty < t.y0) t.y0 = ty; if (ty > t.y1) t.y1 = ty; }
+    return t;
+  }
+ public:
   int clusterDirty(PixRect* out, int maxRects) const {
     static_assert(kTiles <= 1024, "label array");
     int lab[kTiles];
     for (int i = 0; i < kTiles; ++i) lab[i] = dirty_[i] ? 0 : -1;
-    struct R { int x0, y0, x1, y1; } rs[64];
-    int n = 0;
+    TR comp[64]; int nc = 0;
     int stack[kTiles];
-    for (int i = 0; i < kTiles && n < 64; ++i) {
+    for (int i = 0; i < kTiles && nc < 64; ++i) {
       if (lab[i] != 0) continue;
       int sp = 0; stack[sp++] = i; lab[i] = 1;
-      R r = {kTilesX, kTilesY, -1, -1};
+      TR r = {kTilesX, kTilesY, -1, -1};
       while (sp) {
         int t = stack[--sp];
         int tx = t % kTilesX, ty = t / kTilesX;
@@ -202,57 +221,85 @@ class TileGfx : public Gfx {
         if (tx > r.x1) r.x1 = tx;
         if (ty < r.y0) r.y0 = ty;
         if (ty > r.y1) r.y1 = ty;
-        for (int dy = -2; dy <= 2; ++dy)
-          for (int dx = -2; dx <= 2; ++dx) {
+        for (int dy = -1; dy <= 1; ++dy)
+          for (int dx = -1; dx <= 1; ++dx) {
             int nx = tx + dx, ny = ty + dy;
             if (nx < 0 || ny < 0 || nx >= kTilesX || ny >= kTilesY) continue;
             int ni = ny * kTilesX + nx;
             if (lab[ni] == 0) { lab[ni] = 1; stack[sp++] = ni; }
           }
       }
-      rs[n++] = r;
+      comp[nc++] = r;
     }
-    for (bool again = true; again;) {
-      again = false;
-      for (int i = 0; i < n && !again; ++i)
-        for (int j = i + 1; j < n && !again; ++j)
-          if (!(rs[i].x1 < rs[j].x0 || rs[j].x1 < rs[i].x0 || rs[i].y1 < rs[j].y0 || rs[j].y1 < rs[i].y0)) {
-            if (rs[j].x0 < rs[i].x0) rs[i].x0 = rs[j].x0;
-            if (rs[j].y0 < rs[i].y0) rs[i].y0 = rs[j].y0;
-            if (rs[j].x1 > rs[i].x1) rs[i].x1 = rs[j].x1;
-            if (rs[j].y1 > rs[i].y1) rs[i].y1 = rs[j].y1;
-            rs[j] = rs[--n];
-            again = true;
-          }
+    TR work[96]; int nw = 0;
+    for (int i = 0; i < nc; ++i) work[nw++] = comp[i];
+    for (int i = 0; i < kTiles; ++i)
+      if (lab[i] == 0) {  // more groups than we keep: one box around every changed tile
+        PixRect all = {bx0_ * kTile, by0_ * kTile, (bx1_ + 1) * kTile - 1, (by1_ + 1) * kTile - 1};
+        if (all.x1 > 465) all.x1 = 465;
+        if (all.y1 > 465) all.y1 = 465;
+        out[0] = all;
+        return 1;
+      }
+    TR done[192]; int nd = 0;
+    while (nw > 0) {
+      TR r = work[--nw];
+      int cnt = dirtyIn(r), area = (r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1);
+      if (area <= 2 * cnt || area <= 2 || nd >= 60 || nw >= 90) { done[nd++] = r; continue; }
+      bool alongY = (r.y1 - r.y0) >= (r.x1 - r.x0);
+      int lo = alongY ? r.y0 : r.x0, hi = alongY ? r.y1 : r.x1;
+      if (hi <= lo) { done[nd++] = r; continue; }
+      int best = -1, bestD = 1 << 20;
+      for (int c = lo + 1; c < hi; ++c) {  // an empty line near the middle
+        bool clean = alongY ? rowClean(r, c) : colClean(r, c);
+        int d = abs(2 * c - (lo + hi));
+        if (clean && d < bestD) { best = c; bestD = d; }
+      }
+      TR a = r, b = r;
+      if (best >= 0) {  // cut out the empty line
+        if (alongY) { a.y1 = best - 1; b.y0 = best + 1; } else { a.x1 = best - 1; b.x0 = best + 1; }
+      } else {          // no empty line: halve
+        int mid = (lo + hi) / 2;
+        if (alongY) { a.y1 = mid; b.y0 = mid + 1; } else { a.x1 = mid; b.x0 = mid + 1; }
+      }
+      work[nw++] = a; work[nw++] = b;
+    }
+    int n = 0;
+    PixRect pr[192];
+    for (int i = 0; i < nd && n < 192; ++i) {
+      TR t = trim(done[i]);
+      if (t.x1 < 0) continue;
+      int x1 = (t.x1 + 1) * kTile - 1, y1 = (t.y1 + 1) * kTile - 1;
+      pr[n++] = {t.x0 * kTile, t.y0 * kTile, x1 > 465 ? 465 : x1, y1 > 465 ? 465 : y1};
     }
     if (n > maxRects) {
-      R all = {kTilesX, kTilesY, -1, -1};
+      PixRect all = {466, 466, -1, -1};
       for (int i = 0; i < n; ++i) {
-        if (rs[i].x0 < all.x0) all.x0 = rs[i].x0;
-        if (rs[i].y0 < all.y0) all.y0 = rs[i].y0;
-        if (rs[i].x1 > all.x1) all.x1 = rs[i].x1;
-        if (rs[i].y1 > all.y1) all.y1 = rs[i].y1;
+        if (pr[i].x0 < all.x0) all.x0 = pr[i].x0;
+        if (pr[i].y0 < all.y0) all.y0 = pr[i].y0;
+        if (pr[i].x1 > all.x1) all.x1 = pr[i].x1;
+        if (pr[i].y1 > all.y1) all.y1 = pr[i].y1;
       }
-      rs[0] = all; n = 1;
+      pr[0] = all; n = 1;
     }
-    for (int i = 0; i < n; ++i) {
-      int x1 = (rs[i].x1 + 1) * kTile - 1, y1 = (rs[i].y1 + 1) * kTile - 1;
-      out[i] = {rs[i].x0 * kTile, rs[i].y0 * kTile, x1 > 465 ? 465 : x1, y1 > 465 ? 465 : y1};
-    }
+    for (int i = 0; i < n; ++i) out[i] = pr[i];
     return n;
   }
 
  private:
   void replayDirty() {
-    PixRect rs[8];
-    int n = clusterDirty(rs, 8);
+    PixRect rs[16];
+    int n = clusterDirty(rs, 16);
     for (int i = 0; i < n; ++i) replay(rs[i].x0, rs[i].y0, rs[i].x1, rs[i].y1, true);
   }
 
   // Execute the recorded calls that touch the rectangle (x0,y0)-(x1,y1) (pixels, inclusive), clipped to it.
   void replay(int x0, int y0, int x1, int y1, bool clip) {
     ++st_.rects;
+    in_.beginBatch();
     if (clip) in_.setClip(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    st_.pushPx += (uint32_t)(x1 - x0 + 1) * (uint32_t)(y1 - y0 + 1);
+    ++st_.pushRects;
     for (int i = 0; i < ncmd_; ++i) {
       const Cmd& m = cmds_[i];
       if (clip && (m.bx1 < x0 || m.bx0 > x1 || m.by1 < y0 || m.by0 > y1)) { ++st_.skipped; continue; }
@@ -270,6 +317,7 @@ class TileGfx : public Gfx {
       }
     }
     if (clip) in_.clearClip();
+    in_.endBatch();  // the device flushes just this rectangle
   }
   static_assert(sizeof(Cmd) <= kCmdBytes, "kCmdBytes too small");
   Gfx& in_;

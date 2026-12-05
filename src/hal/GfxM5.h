@@ -1,9 +1,12 @@
-// ChaosWatch - cw::Gfx backed by an M5GFX canvas (LGFX_Sprite / M5Canvas).
+// ChaosWatch - cw::Gfx that draws straight into the panel's framebuffer (M5.Display).
 //
-// 1:1 mapping onto M5GFX calls. Colors are passed as uint16_t, which LovyanGFX's
-// color_conv_t::convert() treats as RGB565 (misc/colortype.hpp: TYPECHECK(uint16_t)
-// -> convert_rgb565), so no conversion is needed here. The retained-mode logic (which tiles changed, what to redraw)
-// lives in cw::TileGfx (gfx/TileGfx.h), which wraps this class.
+// The StopWatch panel (CO5300) is wrapped by M5GFX in Panel_AMOLED_Framebuffer: a PSRAM framebuffer that every drawing call on
+// M5.Display writes into (and records the written range in _range_mod), and display() / the outermost endWrite() sends the written
+// range to the panel line by line (QSPI, DMA line buffers). Drawing into our own PSRAM sprite and then pushSprite()-ing it copied
+// every pixel a second time (27 ms for a full frame on the device). Drawing here goes into the framebuffer directly: there is no copy,
+// and one beginBatch()..endBatch() = one startWrite()..endWrite() = one flush of exactly the range that was drawn.
+//
+// Colors are passed as uint16_t, which LovyanGFX treats as RGB565. Our 466x466 picture sits at (ox, oy) on the 468x468 panel.
 #pragma once
 #include <Arduino.h>
 #include <M5GFX.h>
@@ -14,23 +17,35 @@ namespace cwhal {
 
 class GfxM5 : public cw::Gfx {
  public:
-  explicit GfxM5(lgfx::LGFX_Sprite& c) : c_(c) {}
+  explicit GfxM5(lgfx::LGFXBase& d) : d_(d) {}
+  void setOrigin(int ox, int oy) { ox_ = ox; oy_ = oy; }
 
-  int width() const override { return c_.width(); }
-  int height() const override { return c_.height(); }
-  void setClip(int x, int y, int w, int h) override { c_.setClipRect(x, y, w, h); }
-  void clearClip() override { c_.clearClipRect(); }
+  int width() const override { return 466; }
+  int height() const override { return 466; }
+  void setClip(int x, int y, int w, int h) override { d_.setClipRect(x + ox_, y + oy_, w, h); }
+  void clearClip() override { d_.clearClipRect(); }
+  void beginBatch() override { d_.startWrite(); }
+  void endBatch() override {
+    uint32_t t = micros();
+    d_.endWrite();  // autoDisplay: flushes the range written since startWrite
+    flushUs_ += micros() - t;
+    ++flushes_;
+  }
+  uint32_t takeFlushUs() { uint32_t v = flushUs_; flushUs_ = 0; return v; }
+  uint32_t takeFlushes() { uint32_t v = flushes_; flushes_ = 0; return v; }
 
-  void fillScreen(uint16_t c) override { c_.fillScreen(c); }
-  void drawPixel(int x, int y, uint16_t c) override { c_.drawPixel(x, y, c); }
-  void drawLine(int x0, int y0, int x1, int y1, uint16_t c) override { c_.drawLine(x0, y0, x1, y1, c); }
-  void fillRect(int x, int y, int w, int h, uint16_t c) override { c_.fillRect(x, y, w, h, c); }
-  void drawRect(int x, int y, int w, int h, uint16_t c) override { c_.drawRect(x, y, w, h, c); }
-  void fillRoundRect(int x, int y, int w, int h, int r, uint16_t c) override { c_.fillRoundRect(x, y, w, h, r, c); }
-  void drawRoundRect(int x, int y, int w, int h, int r, uint16_t c) override { c_.drawRoundRect(x, y, w, h, r, c); }
-  void drawCircle(int x, int y, int r, uint16_t c) override { c_.drawCircle(x, y, r, c); }
-  void fillCircle(int x, int y, int r, uint16_t c) override { c_.fillCircle(x, y, r, c); }
-  void fillTriangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c) override { c_.fillTriangle(x0, y0, x1, y1, x2, y2, c); }
+  void fillScreen(uint16_t c) override { d_.fillRect(ox_, oy_, 466, 466, c); }
+  void drawPixel(int x, int y, uint16_t c) override { d_.drawPixel(x + ox_, y + oy_, c); }
+  void drawLine(int x0, int y0, int x1, int y1, uint16_t c) override { d_.drawLine(x0 + ox_, y0 + oy_, x1 + ox_, y1 + oy_, c); }
+  void fillRect(int x, int y, int w, int h, uint16_t c) override { d_.fillRect(x + ox_, y + oy_, w, h, c); }
+  void drawRect(int x, int y, int w, int h, uint16_t c) override { d_.drawRect(x + ox_, y + oy_, w, h, c); }
+  void fillRoundRect(int x, int y, int w, int h, int r, uint16_t c) override { d_.fillRoundRect(x + ox_, y + oy_, w, h, r, c); }
+  void drawRoundRect(int x, int y, int w, int h, int r, uint16_t c) override { d_.drawRoundRect(x + ox_, y + oy_, w, h, r, c); }
+  void drawCircle(int x, int y, int r, uint16_t c) override { d_.drawCircle(x + ox_, y + oy_, r, c); }
+  void fillCircle(int x, int y, int r, uint16_t c) override { d_.fillCircle(x + ox_, y + oy_, r, c); }
+  void fillTriangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c) override {
+    d_.fillTriangle(x0 + ox_, y0 + oy_, x1 + ox_, y1 + oy_, x2 + ox_, y2 + oy_, c);
+  }
 
   // M5GFX: fillArc(x, y, r0, r1, angle0, angle1, color) -> fillEllipseArc(); degrees,
   // 0 = 3 o'clock, clockwise (screen y down), radii order irrelevant (swapped internally),
@@ -43,14 +58,16 @@ class GfxM5 : public cw::Gfx {
     float e = fmodf(a1, 360.f);
     if (e < 0) e += 360.f;
     if (fabsf(e - s) < 1e-4f) {
-      c_.fillArc(x, y, r0, r1, 0.f, 360.f, c);
+      d_.fillArc(x + ox_, y + oy_, r0, r1, 0.f, 360.f, c);
     } else {
-      c_.fillArc(x, y, r0, r1, s, e, c);
+      d_.fillArc(x + ox_, y + oy_, r0, r1, s, e, c);
     }
   }
 
  private:
-  lgfx::LGFX_Sprite& c_;
+  lgfx::LGFXBase& d_;
+  int ox_ = 0, oy_ = 0;
+  uint32_t flushUs_ = 0, flushes_ = 0;
 };
 
 }  // namespace cwhal

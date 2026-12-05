@@ -137,8 +137,8 @@ void loop() {
   uint32_t tr = micros();
   cw::TileGfx& tg = g_display.gfx();
   tg.frame([&] { cw::renderUi(tg, snap); });
-  uint32_t renderUs = micros() - tr;
-  g_display.present();
+  uint32_t flushUs = g_display.takeFlushUs();  // the panel flushes happen inside frame(): one per redrawn rectangle
+  uint32_t renderUs = micros() - tr - flushUs;  // drawing into the framebuffer (and recording) without the flush
   M5.update();
   g_input.pollFast(g_app);  // read the touch once more right after the push
 
@@ -146,10 +146,14 @@ void loop() {
   uint32_t frameUs = micros() - t0;
   if (frameUs > g_maxFrameUs) g_maxFrameUs = frameUs;
   g_sumRenderUs += renderUs;
-  g_sumPushUs += g_display.lastPushUs();
-  g_sumDiffUs += g_display.lastDiffUs();
-  g_sumCopyUs += g_display.lastCopyUs(); g_sumFlushUs += g_display.lastFlushUs(); g_sumPushPx += g_display.lastPushPx(); g_sumPushRects += (uint32_t)g_display.lastPushRects();
-  g_sumDirty += (uint32_t)g_display.lastDirtyTiles();
+  {
+    g_display.takeFlushes();
+    g_sumFlushUs += flushUs;
+    g_sumPushUs += flushUs;  // the panel flush is the whole push now (there is no framebuffer copy any more)
+    g_sumPushPx += g_display.gfx().stats().pushPx;
+    g_sumPushRects += (uint32_t)g_display.gfx().stats().pushRects;
+    g_sumDirty += (uint32_t)g_display.gfx().stats().dirtyTiles;
+  }
   {
     const cw::TileGfx::Stats& gs = g_display.gfx().stats();
     for (int i = 0; i < cw::SEC_COUNT; ++i) g_sumSecUs[i] += gs.secUs[i];
@@ -166,10 +170,10 @@ void loop() {
     if ((int32_t)(now - g_nextLogMs) >= 0) {
       g_nextLogMs = now + kLogPeriodMs;
       Serial.printf(
-          "[stat] fps %.1f | render %lu us push %lu us (copy %lu us, flush %lu us, %lu rects, %lu Kpx sent, dirty tiles %lu/%d) max frame %lu us | audio blk %lu "
+          "[stat] fps %.1f | render %lu us push %lu us (panel flush, %lu rects, %lu Kpx sent, dirty tiles %lu/%d; no framebuffer copy) max frame %lu us | audio blk %lu "
           "underrun %lu maxRender %lu us maxGap %lu us | heap %u (min %u) int-dma %u | psram %u\n",
           g_fps, (unsigned long)(g_sumRenderUs / g_frames), (unsigned long)(g_sumPushUs / g_frames),
-          (unsigned long)(g_sumCopyUs / g_frames), (unsigned long)(g_sumFlushUs / g_frames), (unsigned long)(g_sumPushRects / g_frames),
+          (unsigned long)(g_sumPushRects / g_frames),
           (unsigned long)(g_sumPushPx / g_frames / 1000), (unsigned long)(g_sumDirty / g_frames), 30 * 30,
           (unsigned long)g_maxFrameUs, (unsigned long)g_audio.blocks(), (unsigned long)g_audio.underruns(),
           (unsigned long)g_audio.maxRenderUs(), (unsigned long)g_audio.maxGapUs(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),

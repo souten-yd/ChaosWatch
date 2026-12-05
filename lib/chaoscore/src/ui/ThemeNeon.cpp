@@ -23,27 +23,19 @@ const Col kBtn[4] = {CYN, GRN, YEL, PNK};
 inline Col dimc(Col c, float k) { return mix(BG, c, k); }
 
 void gline(Gfx& g, float x0, float y0, float x1, float y1, Col c, float w = 2) {
-  wline(g, x0, y0, x1, y1, w + 4, dimc(c, 0.3f));
-  wline(g, x0, y0, x1, y1, w, c);
+  wline(g, x0, y0, x1, y1, w + 1, c);  // one stroke (the old dim under-stroke doubled the triangle calls)
 }
 void garc(Gfx& g, float cx, float cy, float r, float a0, float a1, Col c, float w = 2) {
-  arcLine(g, cx, cy, r, a0, a1, dimc(c, 0.3f), w + 4);
-  arcLine(g, cx, cy, r, a0, a1, c, w);
+  arcLine(g, cx, cy, r, a0, a1, c, w + 1);
 }
 void gring(Gfx& g, float cx, float cy, float r, Col c) {
   if (r < 2) return;
-  Col d = dimc(c, 0.3f);
-  circ(g, cx, cy, r - 2, d); circ(g, cx, cy, r + 2, d);
   circ(g, cx, cy, r - 1, c); circ(g, cx, cy, r, c);
-  circ(g, cx, cy, r + 1, dimc(c, 0.6f));
+  circ(g, cx, cy, r + 1, dimc(c, 0.5f));
 }
 void ntext(Gfx& g, float x, float y, const char* s, float w, float h, Col c, int align = 0, float th = 2) {
   SegFont f; f.w = w; f.h = h; f.gap = w * 0.38f; f.lines = true;
-  if (h >= 26) {  // the glow pass doubles the strokes: only for the big headings (device: each stroke is 2 triangle calls)
-    f.th = th + 3; f.on = dimc(c, 0.3f);
-    segText(g, x, y, s, f, align);
-  }
-  f.th = th; f.on = c;
+  f.th = th + 0.6f; f.on = c;  // one pass (the glow pass doubled the strokes)
   segText(g, x, y, s, f, align);
 }
 float ntextW(const char* s, float w) {
@@ -126,8 +118,7 @@ void spectrumRing(const Frame& f, float r1) {
     float a = rot + i * 11.25f;
     V2 p0 = polar(r1, a), p1 = polar(r1 - len, a);
     Col c = hsv(0.5f + 0.4f * tri(i / 32.f + 0.02f * f.sec), 0.85f, 1.f);
-    if (len > 22.f) wline(g, p0.x, p0.y, p1.x, p1.y, 6, dimc(c, 0.3f));  // glow only on the tall bars
-    wline(g, p0.x, p0.y, p1.x, p1.y, 2.5f, c);
+    wline(g, p0.x, p0.y, p1.x, p1.y, 3.2f, c);
   }
 }
 
@@ -148,8 +139,8 @@ void lissajous(const Frame& f, float R) {
   }
   Col c = m.note >= 0 ? hsv(0.48f + m.tx * 0.45f, 0.8f, 1.f) : VIO;
   Col d = dimc(c, 0.28f);
-  for (int i = 0; i < N; i += 2) wline(g, px[i], py[i], px[i + 2], py[i + 2], 5, d);  // glow: one stroke per two segments
-  for (int i = 0; i < N; ++i) wline(g, px[i], py[i], px[i + 1], py[i + 1], 1.7f, c);
+  (void)d;
+  for (int i = 0; i < N; ++i) wline(g, px[i], py[i], px[i + 1], py[i + 1], 2.4f, c);
 }
 
 // OBI: orbit-eye creature. Looks at (lx,ly), squints on the beat.
@@ -194,8 +185,7 @@ void comet(const Frame& f, Col head) {
       g.fillRect((int)(x - h), (int)(y - h), (int)(h * 2), (int)(h * 2), dimc(c, 0.35f + 0.65f * life));
     } else {
       if (have) {
-        wline(g, px, py, x, y, 4 + 12 * life, dimc(c, 0.3f));
-        wline(g, px, py, x, y, 1.5f + 5 * life, c);
+        wline(g, px, py, x, y, 2.5f + 7 * life, mix(dimc(c, 0.4f), c, life));  // one stroke: thick and bright when fresh
       }
       // sparks drift away from the path as the point ages
       if (i > 1 && (i & 1)) {

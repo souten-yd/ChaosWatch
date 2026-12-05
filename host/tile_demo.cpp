@@ -24,7 +24,7 @@ struct Plat : Platform {
 };
 
 int main() {
-  double p1 = 0, p2 = 0, fullUs = 0; long n1 = 0, n2 = 0;
+  double p1 = 0, p2 = 0, fullUs = 0; long n1 = 0, n2 = 0; double pushedPx = 0, dirtyPx = 0, rectsSum = 0; long nClip = 0;
   long frames = 0, bad = 0, twoPass = 0, skipped = 0, calls = 0, clipFrames = 0, executedSum = 0;
   double dirtySum = 0;
   for (int th = 0; th < (int)Theme::COUNT; ++th) {
@@ -46,6 +46,7 @@ int main() {
         const auto& st = tile.stats();
         if (st.passes == 2) ++twoPass;
         if (st.rects) ++clipFrames;
+        if (st.passes == 2 && st.dirtyTiles * 10 <= TileGfx::kTiles * 6 && st.dirtyTiles > 0) { pushedPx += st.pushPx; dirtyPx += (double)st.dirtyTiles * 256; rectsSum += st.pushRects; ++nClip; }
         if (st.passes == 2) { p1 += st.pass1Us; p2 += st.pass2Us; ++n1; } else { uint32_t tt = 0; for (int i = 0; i < SEC_COUNT; ++i) tt += st.secUs[i]; fullUs += tt; ++n2; }
         skipped += st.skipped; executedSum += st.executed; calls += st.calls[0] + st.calls[1] + st.calls[2] + st.calls[3] + st.calls[4] + st.calls[5] + st.calls[6] + st.calls[7];
         dirtySum += st.dirtyTiles;
@@ -85,6 +86,8 @@ int main() {
          "replay executes %.0f%% of the recorded calls\n",
          frames, bad, twoPass, clipFrames, dirtySum / frames, TileGfx::kTiles, executedSum + skipped ? 100.0 * executedSum / (executedSum + skipped) : 0.0);
   printf("host time per frame: record pass %.0f us + replay %.0f us (two-pass frames), full draw %.0f us\n", n1 ? p1 / n1 : 0, n1 ? p2 / n1 : 0, n2 ? fullUs / n2 : 0);
+  printf("panel flush: in clipped frames %.1f rectangles per frame, %.0f px flushed for %.0f px of changed tiles (x%.2f)\n", nClip ? rectsSum / nClip : 0, nClip ? pushedPx / nClip : 0, nClip ? dirtyPx / nClip : 0, dirtyPx ? pushedPx / dirtyPx : 0);
+  CHECK(dirtyPx == 0 || pushedPx < dirtyPx * 2.5);
   CHECK(bad == 0);
   CHECK(twoPass > frames / 4);
   printf(g_fail ? "tile_cache: FAILED\n" : "tile_cache: all passed\n");

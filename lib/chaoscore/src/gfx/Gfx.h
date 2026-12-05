@@ -56,6 +56,9 @@ class Gfx {
   // Restrict all drawing to a rectangle (used by the retained-mode frame, see TileGfx.h). Default: no clipping support.
   virtual void setClip(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
   virtual void clearClip() {}
+  // A group of drawing calls that the device flushes to the panel as one unit (the flush covers what was drawn inside).
+  virtual void beginBatch() {}
+  virtual void endBatch() {}
 
  protected:
   int sec_ = SEC_CONTENT;
