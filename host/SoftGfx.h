@@ -14,19 +14,24 @@ namespace cw {
 
 class SoftGfx : public Gfx {
  public:
-  SoftGfx(int w, int h) : w_(w), h_(h), px_(w * h, 0) {}
+  SoftGfx(int w, int h) : w_(w), h_(h), px_(w * h, 0), cx1_(w - 1), cy1_(h - 1) {}
   int width() const override { return w_; }
   int height() const override { return h_; }
   const uint16_t* pixels() const { return px_.data(); }
 
-  void fillScreen(uint16_t c) override { std::fill(px_.begin(), px_.end(), c); }
+  void setClip(int x, int y, int w, int h) override { cx0_ = std::max(0, x); cy0_ = std::max(0, y); cx1_ = std::min(w_ - 1, x + w - 1); cy1_ = std::min(h_ - 1, y + h - 1); }
+  void clearClip() override { cx0_ = cy0_ = 0; cx1_ = w_ - 1; cy1_ = h_ - 1; }
+  void fillScreen(uint16_t c) override {
+    if (cx0_ == 0 && cy0_ == 0 && cx1_ == w_ - 1 && cy1_ == h_ - 1) { std::fill(px_.begin(), px_.end(), c); return; }
+    for (int y = cy0_; y <= cy1_; ++y) hline(cx0_, cx1_, y, c);
+  }
   void drawPixel(int x, int y, uint16_t c) override {
-    if ((unsigned)x < (unsigned)w_ && (unsigned)y < (unsigned)h_) px_[y * w_ + x] = c;
+    if (x >= cx0_ && x <= cx1_ && y >= cy0_ && y <= cy1_) px_[y * w_ + x] = c;
   }
   void hline(int x0, int x1, int y, uint16_t c) {
-    if ((unsigned)y >= (unsigned)h_) return;
+    if (y < cy0_ || y > cy1_) return;
     if (x0 > x1) std::swap(x0, x1);
-    x0 = std::max(x0, 0); x1 = std::min(x1, w_ - 1);
+    x0 = std::max(x0, cx0_); x1 = std::min(x1, cx1_);
     for (int x = x0; x <= x1; ++x) px_[y * w_ + x] = c;
   }
   void drawLine(int x0, int y0, int x1, int y1, uint16_t c) override {
@@ -159,6 +164,7 @@ class SoftGfx : public Gfx {
  private:
   int w_, h_;
   std::vector<uint16_t> px_;
+  int cx0_ = 0, cy0_ = 0, cx1_, cy1_;
 };
 
 }  // namespace cw

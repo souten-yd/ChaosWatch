@@ -53,6 +53,9 @@ class Gfx {
   virtual void fillCircle(int x, int y, int r, uint16_t c) = 0;
   virtual void fillTriangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c) = 0;
   virtual void fillArc(int x, int y, int r0, int r1, float a0, float a1, uint16_t c) = 0;
+  // Restrict all drawing to a rectangle (used by the retained-mode frame, see TileGfx.h). Default: no clipping support.
+  virtual void setClip(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
+  virtual void clearClip() {}
 
  protected:
   int sec_ = SEC_CONTENT;

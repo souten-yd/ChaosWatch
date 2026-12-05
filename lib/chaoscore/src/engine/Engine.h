@@ -79,6 +79,9 @@ class Engine {
   // ten ms on the host, and switches the audio task to it; call only while no recording is in use.
   void setSamplePreset(int preset);
   int samplePresetIndex() const;
+  // Output-stage meters since the last call (then reset): highest |mix| before the limiter, highest output, % of samples whose mix
+  // exceeded full scale, % of samples that reached the soft knee. For [stat] and the host headroom test.
+  void limiterReport(float& maxPre, float& maxOut, float& overFsPct, float& kneePct);
   int keyVoicesActive() const;  // PIANO / GRID voices still sounding (tests: nothing may hang)
   static int numSamplePresets();
   static const char* samplePresetName(int preset);

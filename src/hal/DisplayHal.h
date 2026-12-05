@@ -3,15 +3,17 @@
 #include <Arduino.h>
 #include <M5Unified.h>
 #include "GfxM5.h"
+#include "gfx/TileGfx.h"
 
 namespace cwhal {
 
 class DisplayHal {
  public:
-  DisplayHal() : canvas_(&M5.Display), gfx_(canvas_) {}
+  DisplayHal() : canvas_(&M5.Display), raw_(canvas_), tile_(raw_, &clockUs) {}
 
   bool begin();
-  GfxM5& gfx() { return gfx_; }
+  // The renderer draws through this (retained-mode wrapper, see gfx/TileGfx.h): tile_.frame([&]{ renderUi(tile_, model); })
+  cw::TileGfx& gfx() { return tile_; }
   // Push the finished frame. Blocks until the panel transfer is done.
   void present();
   // Canvas origin on the panel (M5GFX reports the StopWatch panel as 468x468).
@@ -29,7 +31,10 @@ class DisplayHal {
   uint32_t framesSinceFull_ = 0;
   int dirtyTiles_ = 0;
   uint32_t diffUs_ = 0;
-  GfxM5 gfx_;
+  GfxM5 raw_;
+  cw::TileGfx tile_;
+  static uint32_t clockUs() { return micros(); }
+  void* cmdMem_ = nullptr;
   int ox_ = 0, oy_ = 0;
   uint32_t pushUs_ = 0;
 };

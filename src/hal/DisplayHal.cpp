@@ -10,6 +10,7 @@
 //  * Wrapping the push in startWrite()/endWrite() guarantees exactly ONE flush per frame.
 #include "DisplayHal.h"
 #include <string.h>
+#include <esp_heap_caps.h>
 #include "HalConfig.h"
 
 namespace cwhal {
@@ -31,6 +32,11 @@ bool DisplayHal::begin() {
     return false;
   }
   canvas_.fillScreen(TFT_BLACK);
+  // command buffer of the retained-mode frame (PSRAM, 36 B per drawing call)
+  constexpr int kCmds = 4096;
+  cmdMem_ = heap_caps_malloc((size_t)kCmds * cw::TileGfx::kCmdBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (cmdMem_) tile_.setCommandBuffer(cmdMem_, kCmds);
+  else Serial.println("[disp] command buffer alloc FAILED: every frame is drawn in full");
   Serial.printf("[disp] panel %dx%d, canvas %dx%d at (%d,%d)\n", (int)M5.Display.width(),
                 (int)M5.Display.height(), kCanvasW, kCanvasH, ox_, oy_);
   return true;
@@ -42,7 +48,7 @@ void DisplayHal::pushAll() {
   M5.Display.endWrite();  // autoDisplay framebuffer -> flush to panel here
 }
 
-// Push only what changed. GfxM5 mixes every drawing call into a hash of each 16x16 tile it touches; a tile whose
+// Push only what changed. TileGfx mixes every drawing call into a hash of each 16x16 tile it touches; a tile whose
 // hash equals last frame's holds exactly last frame's pixels (the renderer is deterministic), so it is not copied
 // to the panel framebuffer and not flushed over QSPI. Nothing is read back from PSRAM. Neighbouring dirty tiles of
 // a tile row go out as one clipped pushSprite(). Many dirty tiles (> 60 %) -> one plain full push. A full push is
@@ -50,8 +56,7 @@ void DisplayHal::pushAll() {
 // -DCW_FULL_PUSH=1 turns the partial push off (to compare [stat] push numbers on the device).
 void DisplayHal::present() {
   uint32_t t0 = micros();
-  gfx_.endFrame();
-  constexpr int kTile = GfxM5::kTile, kTilesX = GfxM5::kTilesX, kTilesY = GfxM5::kTilesY, kTiles = GfxM5::kTiles;
+  constexpr int kTile = cw::TileGfx::kTile, kTilesX = cw::TileGfx::kTilesX, kTilesY = cw::TileGfx::kTilesY, kTiles = cw::TileGfx::kTiles;
   const int W = kCanvasW, H = kCanvasH;
   diffUs_ = 0;
 #if CW_FULL_PUSH
@@ -61,9 +66,8 @@ void DisplayHal::present() {
   int dirty = 0;
   bool d[kTiles];
   bool force = !haveHash_ || ++framesSinceFull_ >= 180;
-  for (int i = 0; i < kTiles; ++i) { d[i] = force || gfx_.tileDirty(i); dirty += d[i]; }
+  for (int i = 0; i < kTiles; ++i) { d[i] = force || tile_.tileDirty(i); dirty += d[i]; }
   dirtyTiles_ = dirty;
-  gfx_.commitFrame();
   haveHash_ = true;
   int runs = 0;  // each clipped pushSprite is a call of its own: many small runs are slower than one full push
   for (int ty = 0; ty < kTilesY; ++ty)

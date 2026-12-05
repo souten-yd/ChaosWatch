@@ -14,6 +14,7 @@ class InputHal {
   // Touch only (cheap): called several times per frame so a key press is not delayed by the render.
   void pollFast(cw::App& app) { pollKeys(app); pollTouch(app); }  // keys + touch, after an extra M5.update()
   void pollTouch(cw::App& app);
+  void pollSlow(cw::App& app, uint32_t nowMs) { pollImu(app, nowMs); pollBattery(app, nowMs); }  // tilt + battery
   bool sawMultiTouch() const { return multiSeen_; }
 
  private:

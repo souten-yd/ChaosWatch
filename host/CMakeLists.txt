@@ -23,6 +23,7 @@ file(GLOB APP_SRC ${CORE}/app/*.cpp)
 add_library(chaoscore STATIC ${UI_SRC} ${ENGINE_SRC} ${APP_SRC})
 target_include_directories(chaoscore PUBLIC ${CORE} ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(chaoscore PRIVATE -Wall -Wextra)
+target_compile_definitions(chaoscore PUBLIC CW_HEADROOM_METER=1)  # host only: lets the headroom test compare the output level with the old output stage
 
 add_executable(ui_preview ui_preview.cpp)
 target_link_libraries(ui_preview chaoscore)
@@ -48,6 +49,12 @@ target_link_libraries(library_demo chaoscore)
 add_executable(organ_demo organ_demo.cpp)
 target_link_libraries(organ_demo chaoscore)
 
+add_executable(tile_demo tile_demo.cpp)
+target_link_libraries(tile_demo chaoscore)
+
+add_executable(headroom_demo headroom_demo.cpp)
+target_link_libraries(headroom_demo chaoscore)
+
 add_executable(perf_demo perf_demo.cpp)
 target_link_libraries(perf_demo chaoscore)
 
@@ -66,6 +73,8 @@ add_test(NAME party_preset COMMAND party_demo ${CMAKE_CURRENT_BINARY_DIR}/out/au
 add_test(NAME sample_sets COMMAND sample_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME play_modes COMMAND play_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME piano_hit COMMAND piano_hit)
+add_test(NAME headroom COMMAND headroom_demo)
+add_test(NAME tile_cache COMMAND tile_demo)
 add_test(NAME organ_quality COMMAND organ_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME sound_library COMMAND library_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME features COMMAND features_demo)

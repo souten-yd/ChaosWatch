@@ -894,6 +894,15 @@ struct Engine::Impl {
   int scale = 0, key = 0, octaves = 2;
   float bpm = 120;
   float vol = 0.8f;
+  // output limiter state + counters (read by limiterReport())
+  static constexpr float kLimThr = 0.8f;
+  static constexpr float kMixTrim = 0.6f;  // the summed voices peak at 2..3.5 x full scale: trim before the limiter so it only rarely has to act
+#if defined(CW_HEADROOM_METER)
+  double sumSqOld = 0, sumSqNew = 0;
+#endif
+  float limEnv = 0, limG = 1.f, limRel = 0.9999305f;  // limRel = exp(-1 / (0.12 s * 32 kHz))
+  float preMax = 0, outMax = 0;
+  uint32_t overFs = 0, kneeSamples = 0, totalSamples = 0;
   float space = 0.5f;  // 0..1 tempo-delay feedback/return amount (0.5 = original behaviour)
 
   Performer live;
@@ -988,7 +997,8 @@ struct Engine::Impl {
     gtrBody.set(210.f, 2.5f, kSR);
     setGtrTone(0);
     buildPartyGrid();
-    hist = (int16_t*)calloc(kHist, sizeof(int16_t));
+    // the FX history is written EVERY sample: keep it in internal RAM (a PSRAM write can stall for ms while the display push owns the bus)
+    hist = (int16_t*)allocFast(kHist * sizeof(int16_t));
     delayBuf = (int16_t*)allocFast(kDelayLen * sizeof(int16_t));
     fxDelay = (int16_t*)calloc(kFxDelayLen, sizeof(int16_t));
     stut = (int16_t*)calloc(kStut, sizeof(int16_t));
@@ -1674,7 +1684,7 @@ struct Engine::Impl {
           }
           break;
         case C_SAMPLE: setSample((const int16_t*)c.p, c.a, c.b); break;
-        case C_VOL: vol = clampf(c.x, 0, 1.5f); break;
+        case C_VOL: vol = clampf(c.x, 0, 1.f); break;
         case C_SEED: seedParty(); break;
         case C_SPACE: space = clampf(c.x, 0, 1); break;
         case C_KEYON: keyStart(c.a, c.x, c.b, 0); break;
@@ -1898,7 +1908,30 @@ struct Engine::Impl {
         float wet = fxType == FX_FILTER ? (fxXs < 0.5f ? fxF.lp(mix) : fxF.hp(mix)) : fxProcess(mix, stepS);
         mix = lerpf(mix, wet, fxMix);
       }
-      float o = softclip(mix * 1.1f) * vol;
+      // Output stage: a peak limiter (fast attack, 120 ms release, smoothed) that keeps the mix below ~0.8 full scale, then a soft knee
+      // that is exactly linear up to 0.7 and rounds off to 1.0. The old stage was softclip(mix * 1.1), which bends from 0.4 on and
+      // flattens every busy mix (loop layers + KAOS + FX return) into audible distortion.
+#if defined(CW_HEADROOM_METER)
+      { float oldo = softclip(mix * 1.1f); sumSqOld += (double)oldo * oldo; sumSqNew += 0; }
+#endif
+      mix *= kMixTrim;
+      float am = fabsf(mix);
+      if (am > preMax) preMax = am;
+      if (am > 1.f) ++overFs;
+      limEnv = am > limEnv ? am : limEnv * limRel;
+      float lg = limEnv > kLimThr ? kLimThr / limEnv : 1.f;
+      limG += (lg - limG) * (lg < limG ? 0.25f : 0.0015f);
+      float y = mix * limG, ay = fabsf(y);
+      if (ay > 0.7f) {
+        ++kneeSamples;
+        y = (y < 0.f ? -1.f : 1.f) * (0.7f + 0.3f * softclip((ay - 0.7f) * (1.f / 0.3f)));
+      }
+      ++totalSamples;
+      float o = y * vol;
+#if defined(CW_HEADROOM_METER)
+      sumSqNew += (double)(y / 1.f) * y;
+#endif
+      if (fabsf(o) > outMax) outMax = fabsf(o);
       out[i] = o;
       // meters
       level += (o * o - level) * 0.0008f;
@@ -1976,6 +2009,21 @@ void Engine::Impl::setSampleCmd() { Cmd c_ = {C_SAMPLE, 0, 0, 0, 0, 0, nullptr};
 void Engine::setSamplePreset(int p) { impl_->setSamplePreset(p); }
 int Engine::numSamplePresets() { return kNumSamplePresets; }
 const char* Engine::samplePresetName(int p) { return cw::samplePresetName(p < 0 || p >= kNumSamplePresets ? 0 : p); }
+#if defined(CW_HEADROOM_METER)
+double gRmsOld = 0, gRmsNew = 0;
+#endif
+namespace cw {}
+void Engine::limiterReport(float& maxPre, float& maxOut, float& overFsPct, float& kneePct) {
+  Impl& I = *impl_;
+  uint32_t n = I.totalSamples ? I.totalSamples : 1;
+  maxPre = I.preMax; maxOut = I.outMax;
+  overFsPct = 100.f * (float)I.overFs / (float)n;
+  kneePct = 100.f * (float)I.kneeSamples / (float)n;
+#if defined(CW_HEADROOM_METER)
+  gRmsOld = sqrt(I.sumSqOld / n); gRmsNew = sqrt(I.sumSqNew / n); I.sumSqOld = I.sumSqNew = 0;
+#endif
+  I.preMax = I.outMax = 0; I.overFs = I.kneeSamples = I.totalSamples = 0;
+}
 int Engine::keyVoicesActive() const { int n = 0; for (auto& k : impl_->keys) n += k.active ? 1 : 0; return n; }
 int Engine::samplePresetIndex() const { return impl_->defPreset; }
 void Engine::setMasterVolume(float v) { PUSH(C_VOL, 0, 0, 0, v, 0, nullptr); }

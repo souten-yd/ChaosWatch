@@ -9,7 +9,6 @@ constexpr int kCanvasW = 466;           // UI canvas (round AMOLED visible area)
 constexpr int kCanvasH = 466;
 constexpr uint8_t kBrightness = 150;    // 0..255; AMOLED, mostly-black UI -> moderate is plenty
 constexpr uint32_t kMinFrameMs = 16;    // cap at ~60 fps (leave CPU / I2C time to others)
-constexpr uint32_t kDrawPollUs = 4000;  // touch / keys are read at least this often WHILE a frame is being drawn
 #ifndef CW_FULL_PUSH
 #define CW_FULL_PUSH 0                  // 1 = push the whole canvas every frame (the pre-0.2 behaviour)
 #endif
@@ -19,7 +18,10 @@ constexpr int kAudioBuffers = 3;        // rotating render buffers (>= 3, see Au
 // Speaker master volume. M5Unified's gain is magnification * (master/255)^2 * ch/255 and the
 // StopWatch preset uses magnification 4, so 128 == unity gain for full-scale int16. The user
 // volume is applied inside the engine (Engine::setMasterVolume).
-constexpr uint8_t kSpeakerMasterVolume = 128;
+#ifndef CW_SPK_MASTER
+#define CW_SPK_MASTER 112   // 128 = unity; 112 = -2.4 dB: the small speaker / amplifier distorts near full scale (tune with -DCW_SPK_MASTER=NNN)
+#endif
+constexpr uint8_t kSpeakerMasterVolume = CW_SPK_MASTER;
 constexpr uint8_t kSpeakerTaskPriority = 20;  // M5Unified spk_task (core 0)
 constexpr uint8_t kAudioTaskPriority = 19;    // our engine.render() task (core 0)
 constexpr int kAudioTaskCore = 0;
