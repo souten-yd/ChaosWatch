@@ -84,3 +84,11 @@ Motion (menu → MOTION): `SMOOTH` (interpolated, trails, easing at full frame r
 `STEPPED` (deliberately choppy, segment-LCD style).
 All pictograms and mascots are original drawings made from primitives — no third-party logos or
 characters are reproduced.
+
+## Presets and defaults (PARTY)
+
+- `App::presetVars / pushToEngine / applyPreset` own the preset logic; saved blob is `Settings` (magic 0xC0DE0103, appends `preset`, `seedLoop`); the V1 blob (0xC0DE0102) is still read.
+- `Engine::seedPartyLoop()` fills loop layers 0 (DRUMKAOS gesture, house groove) and 1 (SQRBASS riff in scale degrees) so it follows key/scale. `Engine::setSpace()` scales the tempo-delay feedback/return (0.5 = classic).
+- `engine/DefaultSample.*` synthesizes the 4 s default sample at boot (no flash data). `Engine::defaultSample()` exposes it for the waveform overview.
+- Destructive menu items use a two-tap confirmation (`App::menuAction`, 3 s). `Platform::canReturnToLauncher/returnToLauncher` back the LAUNCHER row.
+

@@ -37,7 +37,18 @@ desk-calculator to retro handheld LCD — each with silky-smooth or deliberately
 | Yellow hold + drag | Punch-in FX |
 | Blue tap | Next mode (KAOS → PADS → SAMPLE) |
 | Blue hold | Record from the mic until released |
-| Yellow + Blue | Settings: THEME, MOTION, SCALE, KEY, OCTAVE, BPM, FX, TILT, VOLUME |
+| Yellow + Blue | Settings: THEME, MOTION, SCALE, KEY, OCTAVE, BPM, FX, TILT, VOLUME, PRESET, DEL SMPL, DEL LOOP, RESET, LAUNCHER (launcher build only). Yellow tap = next row, blue tap = change / run |
+
+## 初期プリセット PARTY とクリアの方法
+
+何も入れず・何も触らずに起動しても楽しいよう、初回起動は **PARTY** です。
+
+- D メジャー・124 BPM・NEON 表示・KAOS は SUPRSAW でアルペジオ入・パッドは HOUSE キット・ディレイ強め。
+- ループの 1〜2 層目に「4 つ打ち＋バックビートのドラム」と「跳ねるベースのリフ」が入っていて鳴り続けます（上に自分のループを 2 層まで重ねられます）。
+- サンプルを録っていないときの SAMPLE モード / MIC キットは、起動時に合成する「既定のサンプル」（4 秒・16 のスライス: ボーカル風チョップ・和音スタブ・ブラスヒット・FX）を使います。Flash は増えません（RAM/PSRAM に 128KB）。第三者の音源は一切使っていません。
+- 設定メニュー（黄＋青）に: **PRESET**（PARTY / EMPTY＝従来の何も無い状態）・**DEL SMPL**（録ったサンプルを消して既定に戻す）・**DEL LOOP**（ループとパッドのパターンを消す。次の起動でも戻らない）・**RESET**（すべて PARTY の初期値へ）・**LAUNCHER**（ランチャー版のみ）。消す操作は 3 秒以内にもう一度タップ（値が SURE? になる）。
+- 以前の版で保存した設定はそのまま読めます（自分の設定を保ち、PARTY のループだけ加わります）。
+- `ctest` の `party_preset` が初期状態・メニュー・保存の互換を検査し、`party_demo` が試聴用の WAV を書き出します。
 
 ## Build & flash
 

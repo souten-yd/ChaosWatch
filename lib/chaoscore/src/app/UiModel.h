@@ -42,7 +42,7 @@ struct MenuItemView {
   const char* value;  // <= 8 chars, uppercase
 };
 
-constexpr int kMaxMenuItems = 10;
+constexpr int kMaxMenuItems = 16;
 constexpr int kNumPads = 16;
 constexpr int kNumSteps = 16;
 constexpr int kWaveOverview = 96;  // points in sample waveform overview

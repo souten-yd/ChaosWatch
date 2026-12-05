@@ -14,20 +14,46 @@ namespace {
 constexpr uint32_t kHoldMs = 420;
 constexpr uint32_t kTrailLifeMs = 650;
 constexpr float kMaxRecSeconds = 6.f;
-constexpr uint32_t kSettingsMagic = 0xC0DE0102;
+constexpr uint32_t kSettingsMagicV1 = 0xC0DE0102;  // before presets existed
+constexpr uint32_t kSettingsMagic = 0xC0DE0103;
+constexpr uint32_t kConfirmMs = 3000;
+enum Preset { PRESET_PARTY = 0, PRESET_EMPTY = 1 };
+const char* const kPresetNames[] = {"PARTY", "EMPTY"};
+// PARTY: D major, 124 BPM (house tempo)
+constexpr int kPartyScale = 2;   // MAJOR in the scale table
+constexpr int kPartyKey = 2;     // D
+constexpr int kPartyBpm = 124;
+constexpr int kPartyFx = 4;      // DELAY
+constexpr int kPartyProg = 4;    // SUPRSAW
+constexpr int kPartyKit = 1;     // HOUSE
 
 const char* const kModeNames[] = {"KAOS", "PADS", "SAMPLE"};
 const char* const kThemeNames[] = {"SEGMENT", "CALC", "GAMEWTCH", "NEON", "BLUEPRNT"};
 const char* const kMotionNames[] = {"SMOOTH", "STEPPED"};
 
-enum MenuItem { MI_THEME, MI_MOTION, MI_SCALE, MI_KEY, MI_OCT, MI_BPM, MI_FX, MI_TILT, MI_VOL, MI_COUNT };
-const char* const kMenuLabels[MI_COUNT] = {"THEME", "MOTION", "SCALE", "KEY", "OCTAVE", "BPM", "FX", "TILT", "VOLUME"};
+enum MenuItem {
+  MI_THEME, MI_MOTION, MI_SCALE, MI_KEY, MI_OCT, MI_BPM, MI_FX, MI_TILT, MI_VOL,
+  MI_PRESET, MI_DELSMPL, MI_DELLOOP, MI_RESET, MI_LAUNCH, MI_COUNT
+};
+const char* const kMenuLabels[MI_COUNT] = {"THEME", "MOTION", "SCALE", "KEY", "OCTAVE", "BPM", "FX", "TILT", "VOLUME",
+                                           "PRESET", "DEL SMPL", "DEL LOOP", "RESET", "LAUNCHER"};
 
+// Saved blob (NVS "chaoswatch"/"cfg"). V1 is the original layout; V2 only appends fields,
+// so the common prefix can be read through SettingsV1 for both.
+struct SettingsV1 {
+  uint32_t magic;
+  uint8_t theme, motion, scale, key, oct, fx, tilt, vol;
+  uint16_t bpm;
+  uint8_t prog[3];
+};
 struct Settings {
   uint32_t magic;
   uint8_t theme, motion, scale, key, oct, fx, tilt, vol;
   uint16_t bpm;
   uint8_t prog[3];
+  uint8_t preset;    // PRESET_PARTY / PRESET_EMPTY
+  uint8_t seedLoop;  // 1 = load the PARTY loop at boot
+  uint8_t rsv[2];
 };
 
 // Touch trail timestamps are kept outside UiModel (the UI only sees ages).
@@ -46,15 +72,86 @@ void App::init(Engine* engine, Platform* platform) {
   e_ = engine;
   p_ = platform;
   for (int i = 0; i < kTrailLen; ++i) { m_.trailAge[i] = 255; gTrailMs[i] = 0; }
-  loadSettings();
+  presetVars(PRESET_PARTY);  // first boot (nothing saved) = PARTY
+  seedLoop_ = true;
+  if (loadSettings()) gArp = preset_ == PRESET_PARTY;  // arp state is part of the preset, not saved
+  pushToEngine(preset_ == PRESET_PARTY && seedLoop_);
+  useDefaultSample();
+  rebuildMenu();
+}
+
+// ---------------------------------------------------------------- presets
+// PARTY: bright, thick and busy as soon as it boots - D major at house tempo, NEON look, SUPRSAW
+// with the gate-arp on, HOUSE drum kit, a four-on-the-floor + bass loop already running and a
+// little more delay. EMPTY: the original blank slate (C minor pentatonic, 120 BPM, nothing playing).
+void App::presetVars(int preset) {
+  preset_ = preset == PRESET_EMPTY ? PRESET_EMPTY : PRESET_PARTY;
+  bool party = preset_ == PRESET_PARTY;
+  m_.theme = party ? Theme::NEON : Theme::SEGMENT;
+  m_.motion = Motion::SMOOTH;
+  scaleIdx_ = party ? kPartyScale : 0;
+  key_ = party ? kPartyKey : 0;
+  octaves_ = 2;
+  bpm_ = party ? (float)kPartyBpm : 120.f;
+  gFxType = party ? kPartyFx : 0;
+  tiltOn_ = false;
+  gVol = 8;
+  programIdx_[0] = party ? kPartyProg : 0;
+  programIdx_[1] = party ? kPartyKit : 0;
+  programIdx_[2] = 0;
+  gArp = party;
+  gHold = false;
+  m_.mode = Mode::KAOS;
+}
+
+void App::pushToEngine(bool seed) {
   e_->setScale(scaleIdx_, key_, octaves_);
   e_->setBpm(bpm_);
   e_->setFxType(gFxType);
   e_->setTiltEnabled(tiltOn_);
   e_->setMasterVolume(gVol / 10.f);
+  e_->setSpace(preset_ == PRESET_PARTY ? 0.75f : 0.5f);
   for (int md = 0; md < 3; ++md) e_->setProgram(md, programIdx_[md]);
   e_->setMode((int)m_.mode);
-  rebuildMenu();
+  e_->setArp(gArp);
+  e_->setHold(gHold);
+  if (seed) e_->seedPartyLoop();  // after scale/kit so the bass follows the key
+}
+
+void App::applyPreset(int preset) {
+  e_->touch(false, m_.tx, 1.f - m_.ty);
+  e_->fx(false, 0, 0);
+  fxHeld_ = false;
+  m_.fxActive = false;
+  e_->loopCmd(2);
+  e_->seqClear();
+  e_->seqPlay(false);
+  e_->seqRecord(false);
+  gSeqPlay = gSeqRec = gFill = false;
+  presetVars(preset);
+  seedLoop_ = preset_ == PRESET_PARTY;
+  pushToEngine(seedLoop_);
+}
+
+void App::useDefaultSample() {
+  int n = 0, sr = 1;
+  const int16_t* d = e_->defaultSample(n, sr);
+  m_.hasSample = d && n > 0;
+  m_.sampleSeconds = n > 0 ? n / (float)sr : 0.f;
+  setWave(d, n);
+}
+
+void App::setWave(const int16_t* data, int samples) {
+  for (int b = 0; b < kWaveOverview; ++b) {
+    int pk = 0;
+    if (data && samples > 0) {
+      int s0 = (int)((long long)samples * b / kWaveOverview);
+      int s1 = (int)((long long)samples * (b + 1) / kWaveOverview);
+      for (int i = s0; i < s1; ++i) { int a = data[i] < 0 ? -data[i] : data[i]; if (a > pk) pk = a; }
+    }
+    int v = pk >> 8;
+    m_.wave[b] = (int8_t)(v > 127 ? 127 : v);
+  }
 }
 
 // ---------------------------------------------------------------- keys
@@ -224,19 +321,11 @@ void App::onRecProgress(float level, float progress) {
 void App::onSampleRecorded(const int16_t* data, int samples, int sampleRate) {
   recording_ = false;
   m_.overlay = Overlay::NONE;
-  if (!data || samples < sampleRate / 20) { toast("TOO SHORT"); return; }
+  if (!data || samples < sampleRate / 20) { useDefaultSample(); toast("TOO SHORT"); return; }
   e_->setSample(data, samples, sampleRate);
   m_.hasSample = true;
   m_.sampleSeconds = samples / (float)sampleRate;
-  // waveform overview (peak per bucket)
-  for (int b = 0; b < kWaveOverview; ++b) {
-    int s0 = (int)((long long)samples * b / kWaveOverview);
-    int s1 = (int)((long long)samples * (b + 1) / kWaveOverview);
-    int pk = 0;
-    for (int i = s0; i < s1; ++i) { int a = data[i] < 0 ? -data[i] : data[i]; if (a > pk) pk = a; }
-    int v = pk >> 8;
-    m_.wave[b] = (int8_t)(v > 127 ? 127 : v);
-  }
+  setWave(data, samples);
   // make the new sound immediately playable
   if (m_.mode == Mode::PADS) {
     programIdx_[1] = Engine::numPrograms(1) - 1;  // MIC kit
@@ -286,34 +375,88 @@ void App::openMenu(bool open) {
     fxHeld_ = false;
     m_.fxActive = false;
     m_.overlay = Overlay::MENU;
+    armedItem_ = -1;
     rebuildMenu();
   } else if (m_.overlay == Overlay::MENU) {
     m_.overlay = Overlay::NONE;
+    armedItem_ = -1;
     saveSettings();
   }
 }
 
-void App::menuTap(int item) {
+void App::menuTap(int row) {
+  if (row < 0 || row >= m_.menuCount) return;
+  int item = menuItems_[row];
+  if (item != armedItem_) armedItem_ = -1;  // moving on cancels a pending confirmation
   switch (item) {
     case MI_THEME: m_.theme = (Theme)(((int)m_.theme + 1) % (int)Theme::COUNT); break;
     case MI_MOTION: m_.motion = (Motion)(((int)m_.motion + 1) % (int)Motion::COUNT); break;
     case MI_SCALE: scaleIdx_ = (scaleIdx_ + 1) % Engine::numScales(); e_->setScale(scaleIdx_, key_, octaves_); break;
     case MI_KEY: key_ = (key_ + 1) % 12; e_->setScale(scaleIdx_, key_, octaves_); break;
     case MI_OCT: octaves_ = octaves_ % 4 + 1; e_->setScale(scaleIdx_, key_, octaves_); break;
-    case MI_BPM: bpm_ += 5; if (bpm_ > 200) bpm_ = 70; e_->setBpm(bpm_); break;
+    case MI_BPM: bpm_ = (floorf(bpm_ / 5.f) + 1.f) * 5.f; if (bpm_ > 200) bpm_ = 70; e_->setBpm(bpm_); break;
     case MI_FX: gFxType = (gFxType + 1) % Engine::numFx(); e_->setFxType(gFxType); break;
     case MI_TILT: tiltOn_ = !tiltOn_; e_->setTiltEnabled(tiltOn_); break;
     case MI_VOL: gVol = gVol % 10 + 1; e_->setMasterVolume(gVol / 10.f); break;
-    default: break;
+    default: menuAction(item); break;
   }
   rebuildMenu();
 }
 
+// Destructive items need a second tap within kConfirmMs.
+void App::menuAction(int item) {
+  bool armed = armedItem_ == item && nowMs_ - armedMs_ < kConfirmMs;
+  if (!armed) {
+    armedItem_ = item;
+    armedMs_ = nowMs_;
+    toast("TAP AGAIN");
+    return;
+  }
+  armedItem_ = -1;
+  switch (item) {
+    case MI_PRESET:
+      applyPreset(preset_ == PRESET_PARTY ? PRESET_EMPTY : PRESET_PARTY);
+      saveSettings();
+      toast(kPresetNames[preset_]);
+      break;
+    case MI_DELSMPL:  // forget the recording: SAMPLE mode / MIC kit go back to the built-in party sample
+      e_->setSample(nullptr, 0, 0);
+      useDefaultSample();
+      toast("SMPL CLR");
+      break;
+    case MI_DELLOOP:  // loops + pad pattern; PARTY will not reload its loop at the next boot
+      e_->loopCmd(2);
+      e_->seqClear();
+      e_->seqPlay(false);
+      e_->seqRecord(false);
+      gSeqPlay = gSeqRec = false;
+      seedLoop_ = false;
+      saveSettings();
+      toast("LOOP CLR");
+      break;
+    case MI_RESET:  // everything back to the factory state (PARTY, built-in sample, demo pad pattern)
+      e_->setSample(nullptr, 0, 0);
+      applyPreset(PRESET_PARTY);
+      e_->seqReset();
+      useDefaultSample();
+      saveSettings();
+      toast("RESET");
+      break;
+    case MI_LAUNCH:
+      saveSettings();
+      p_->returnToLauncher();
+      break;
+    default: break;
+  }
+}
+
 void App::rebuildMenu() {
-  m_.menuCount = MI_COUNT;
-  for (int i = 0; i < MI_COUNT; ++i) {
-    char* v = menuVals_[i];
-    switch (i) {
+  int n = 0;
+  for (int it = 0; it < MI_COUNT; ++it) {
+    if (it == MI_LAUNCH && !p_->canReturnToLauncher()) continue;
+    char* v = menuVals_[n];
+    bool armed = it == armedItem_;
+    switch (it) {
       case MI_THEME: snprintf(v, 12, "%s", kThemeNames[(int)m_.theme]); break;
       case MI_MOTION: snprintf(v, 12, "%s", kMotionNames[(int)m_.motion]); break;
       case MI_SCALE: snprintf(v, 12, "%s", Engine::scaleName(scaleIdx_)); break;
@@ -323,10 +466,19 @@ void App::rebuildMenu() {
       case MI_FX: snprintf(v, 12, "%s", Engine::fxName(gFxType)); break;
       case MI_TILT: snprintf(v, 12, "%s", tiltOn_ ? "ON" : "OFF"); break;
       case MI_VOL: snprintf(v, 12, "%d", gVol); break;
+      case MI_PRESET:
+        if (armed) snprintf(v, 12, "->%s", kPresetNames[1 - preset_]);
+        else snprintf(v, 12, "%s", kPresetNames[preset_]);
+        break;
+      default: snprintf(v, 12, "%s", armed ? "SURE?" : "TAP"); break;
     }
-    m_.menu[i].label = kMenuLabels[i];
-    m_.menu[i].value = v;
+    menuItems_[n] = it;
+    m_.menu[n].label = kMenuLabels[it];
+    m_.menu[n].value = v;
+    ++n;
   }
+  m_.menuCount = n;
+  if (m_.menuSel >= n) m_.menuSel = n - 1;
 }
 
 // ---------------------------------------------------------------- misc
@@ -348,12 +500,18 @@ void App::saveSettings() {
   s.fx = (uint8_t)gFxType; s.tilt = tiltOn_; s.vol = (uint8_t)gVol;
   s.bpm = (uint16_t)bpm_;
   for (int i = 0; i < 3; ++i) s.prog[i] = (uint8_t)programIdx_[i];
+  s.preset = (uint8_t)preset_;
+  s.seedLoop = seedLoop_ ? 1 : 0;
   p_->saveSettings(&s, sizeof s);
 }
 
-void App::loadSettings() {
-  Settings s{};
-  if (p_->loadSettings(&s, sizeof s) != (int)sizeof s || s.magic != kSettingsMagic) return;
+bool App::loadSettings() {
+  alignas(4) uint8_t buf[sizeof(Settings)] = {};
+  int n = p_->loadSettings(buf, (int)sizeof buf);
+  const SettingsV1& s = *(const SettingsV1*)buf;  // common prefix of V1 and V2
+  bool v1 = n == (int)sizeof(SettingsV1) && s.magic == kSettingsMagicV1;
+  bool v2 = n == (int)sizeof(Settings) && s.magic == kSettingsMagic;
+  if (!v1 && !v2) return false;
   m_.theme = (Theme)(s.theme % (int)Theme::COUNT);
   m_.motion = (Motion)(s.motion % (int)Motion::COUNT);
   scaleIdx_ = s.scale % Engine::numScales();
@@ -364,6 +522,15 @@ void App::loadSettings() {
   gVol = s.vol < 1 || s.vol > 10 ? 8 : s.vol;
   bpm_ = s.bpm < 40 || s.bpm > 240 ? 120 : s.bpm;
   for (int i = 0; i < 3; ++i) programIdx_[i] = s.prog[i] % Engine::numPrograms(i);
+  if (v2) {
+    const Settings& s2 = *(const Settings*)buf;
+    preset_ = s2.preset == PRESET_EMPTY ? PRESET_EMPTY : PRESET_PARTY;
+    seedLoop_ = s2.seedLoop != 0;
+  } else {  // saved by an older firmware: keep the user's own settings, add the PARTY loop
+    preset_ = PRESET_PARTY;
+    seedLoop_ = true;
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------- frame update
@@ -385,7 +552,14 @@ void App::update(uint32_t nowMs) {
     recording_ = false;
     m_.overlay = Overlay::NONE;
     e_->setSample(nullptr, 0, 0);
+    useDefaultSample();
     toast("MIC ERR");
+  }
+
+  // pending menu confirmation times out
+  if (armedItem_ >= 0 && nowMs - armedMs_ >= kConfirmMs) {
+    armedItem_ = -1;
+    if (m_.overlay == Overlay::MENU) rebuildMenu();
   }
 
   // engine meters

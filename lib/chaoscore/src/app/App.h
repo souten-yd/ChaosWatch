@@ -45,7 +45,13 @@ class App {
   void toast(const char* t);
   void rebuildMenu();
   void saveSettings();
-  void loadSettings();
+  bool loadSettings();  // false = nothing usable saved (first boot)
+  void presetVars(int preset);        // set the app variables for a preset (no engine calls)
+  void pushToEngine(bool seed);       // send every variable to the engine (+ optional PARTY loop)
+  void applyPreset(int preset);
+  void useDefaultSample();
+  void setWave(const int16_t* data, int samples);
+  void menuAction(int item);
 
   Engine* e_ = nullptr;
   Platform* p_ = nullptr;
@@ -66,6 +72,11 @@ class App {
   int scaleIdx_ = 0, key_ = 0, octaves_ = 2;
   bool tiltOn_ = false;
   float bpm_ = 120;
+  int preset_ = 0;         // 0 PARTY, 1 EMPTY
+  bool seedLoop_ = true;   // PARTY loop is (re)loaded at boot
+  int armedItem_ = -1;     // menu item waiting for a confirming second tap
+  uint32_t armedMs_ = 0;
+  int menuItems_[kMaxMenuItems];  // menu row -> item id (LAUNCHER row only exists on the launcher)
   char menuVals_[kMaxMenuItems][12];
   uint32_t nowMs_ = 0;
 };

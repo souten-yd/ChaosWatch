@@ -46,9 +46,16 @@ class Engine {
   void seqPlay(bool on);
   void seqRecord(bool on);                // live-record pad hits into the 16-step pattern
   void seqClear();
+  void seqReset();                        // back to the factory demo pattern (not playing)
   void loopCmd(int cmd);                  // 0 toggle rec/overdub, 1 toggle play, 2 clear
   void setSample(const int16_t* data, int samples, int sampleRate);  // nullptr = none
   void setMasterVolume(float v);
+  // PARTY preset: replace all loop layers with a house drum groove + bass riff (call after
+  // setScale / setProgram so it follows the key). Clear with loopCmd(2).
+  void seedPartyLoop();
+  void setSpace(float s);                 // 0..1 delay feedback/return (0.5 = classic sound)
+  // Built-in synthesized sample used when nothing was recorded (owned by the engine).
+  const int16_t* defaultSample(int& samples, int& sampleRate) const;
 
   // ---- audio (audio task) ----
   void render(int16_t* out, int n);
