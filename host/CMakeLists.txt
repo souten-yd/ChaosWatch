@@ -33,6 +33,9 @@ target_link_libraries(engine_demo chaoscore)
 add_executable(party_demo party_demo.cpp)
 target_link_libraries(party_demo chaoscore)
 
+add_executable(play_demo play_demo.cpp)
+target_link_libraries(play_demo chaoscore)
+
 add_executable(app_sim app_sim.cpp)
 target_link_libraries(app_sim chaoscore)
 
@@ -42,6 +45,7 @@ add_test(NAME engine_smoke COMMAND engine_demo ${CMAKE_CURRENT_BINARY_DIR}/out/a
 file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/out/ui)
 add_test(NAME ui_render_stats COMMAND ui_preview ${CMAKE_CURRENT_BINARY_DIR}/out/ui stats)
 add_test(NAME party_preset COMMAND party_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
+add_test(NAME play_modes COMMAND play_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 set_tests_properties(engine_smoke PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
 
 # Renders every theme x mode x overlay, the SMOOTH/STEPPED GIFs and the contact sheet.

@@ -497,6 +497,8 @@ void toast(const Frame& f) {
 
 }  // namespace
 
+static const PlayPal kPlayPal = {BG, DEEP, DEEP2, hex(0x5A4CA0), WHT, WHT, hex(0xD8E4FF), hex(0x120D30), {PNK, CYN, YEL, GRN, VIO}, true};
+
 void renderNeon(const Frame& f) {
   Gfx& g = f.g; const UiModel& m = f.m;
   g.fillScreen(BG);
@@ -506,6 +508,9 @@ void renderNeon(const Frame& f) {
   } else if (m.overlay == Overlay::MENU) {
     menu(f);
     bezel(f, true);
+  } else if (isPlayMode(m.mode)) {
+    renderPlay(f, kPlayPal);
+    bezel(f, false);
   } else {
     if (m.mode == Mode::PADS) pads(f);
     else if (m.mode == Mode::KAOS) kaos(f);

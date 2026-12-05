@@ -20,6 +20,7 @@
 
 #include "engine/DefaultSample.h"
 #include "engine/Dsp.h"
+#include "engine/PlayVoices.h"
 #include "engine/Programs.h"
 
 #if defined(ESP_PLATFORM)
@@ -120,10 +121,11 @@ struct SynthVoice {
   float cutoff = 1000;
   float yparam = 0;
 
-  void init() {
-    ks = (float*)allocFast(kKsLen * sizeof(float));
+  void init(bool withKs = true) {
+    if (withKs) ks = (float*)allocFast(kKsLen * sizeof(float));
     rng.s ^= (uint32_t)(uintptr_t)this;
   }
+  void ensureKs() { if (!ks) ks = (float*)allocFast(kKsLen * sizeof(float)); }
 
   void setProgram(bool smode, int p) {
     sampleMode = smode;
@@ -153,6 +155,7 @@ struct SynthVoice {
   void noteOff() { gate = false; }
 
   void excite(float n) {
+    if (!ks) return;
     float fr = mtof(n);
     ksLen = (int)clampf(kSR / fr, 8.f, (float)(kKsLen - 1));
     for (int i = 0; i < ksLen; ++i) ks[i] = rng.bi() * 0.9f;
@@ -294,6 +297,7 @@ struct SynthVoice {
           break;
         }
         case O_PLUCK: {
+          if (!ks) break;
           int j = ksPos;
           int j1 = j + 1 >= ksLen ? 0 : j + 1;
           float damp = 0.35f + yy * 0.6f;  // brightness
@@ -632,9 +636,25 @@ struct Layer {
   Performer perf;
 };
 
+// GRID clip: either a list of note events over one bar (16 steps) or a recorded gesture loop.
+// Event notes are scale DEGREES (so the clips follow the key / scale), except DRUMS / SAMPLE where
+// the note is the pad / slice index. flag: bit0 = add the 7th (CHORD), high nibble = signed octave.
+struct Ev { uint8_t step; int8_t note; uint8_t len; uint8_t vel; uint8_t flag; };
+constexpr int kMaxEv = 32;
+constexpr int kGestureSlots = 4;
+struct Clip {
+  uint8_t kind = 0;  // GridClipKind
+  uint8_t n = 0;
+  int8_t slot = -1;  // gesture slot
+  uint8_t prog = 0, arp = 0, mode = 0;
+  Ev ev[kMaxEv];
+};
+
 enum CmdType : uint8_t {
   C_MODE, C_PROG, C_TOUCH, C_PAD, C_SCALE, C_BPM, C_ARP, C_HOLD, C_FX, C_FXTYPE, C_TILT, C_TILTON,
-  C_SEQPLAY, C_SEQREC, C_SEQCLEAR, C_LOOP, C_SAMPLE, C_VOL, C_SEED, C_SPACE
+  C_SEQPLAY, C_SEQREC, C_SEQCLEAR, C_LOOP, C_SAMPLE, C_VOL, C_SEED, C_SPACE,
+  C_KEYON, C_KEYOFF, C_KEYSTOP, C_KEYSUS, C_GPLUCK, C_GDAMP, C_GTONE,
+  C_GTOGGLE, C_GSCENE, C_GSTOP, C_GREC, C_GRECCANCEL, C_GCLEAR, C_GRESET, C_GAUTO, C_GLOAD
 };
 struct Cmd {
   uint8_t type;
@@ -671,6 +691,31 @@ struct Engine::Impl {
   Layer layers[kNumLayers];
   int recLayer = -1, recCount = 0;
   bool loopPlay = true;
+
+  // ---- PIANO / GUITAR ----
+  KeyVoice keys[kNumKeyVoices];
+  uint32_t keySeq = 0;
+  bool pedal = false;
+  GtrString strs[kNumStrings];
+  float* strBuf = nullptr;
+  int gtrTone = 0;
+  Svf gtrBody, gtrCab;
+
+  // ---- GRID ----
+  Clip clips[kGridTracks][kGridScenes];
+  uint8_t gst[kGridTracks][kGridScenes] = {};   // GridCellState
+  uint32_t presetMask = 0;                      // cells the PARTY scenes filled
+  Layer gslots[kGestureSlots];                  // recorded gesture clips
+  bool slotUsed[kGestureSlots] = {};
+  SynthVoice gbass;
+  int gbassOff = 0;
+  int gScene = -1;
+  bool gAuto = false;
+  int gAutoBars = 0;
+  bool gAny = false;     // some cell is playing / queued: pauses the KAOS loop layers
+  int recT = -1, recS = -1, recPhase = 0, gRecCount = 0, recSlot = -1;
+  uint8_t stage[kGridMaxSave];
+  int stageLen = 0;
 
   DrumVoice drums[kNumDrumVoices];
   int drumRR = 0;
@@ -720,6 +765,15 @@ struct Engine::Impl {
     initTables();
     for (auto& l : layers) { l.perf.v.init(); }
     live.v.init();
+    for (auto& l : gslots) l.perf.v.init(false);
+    gbass.init(false);
+    gbass.setProgram(false, progByOsc(O_SQR));
+    gbass.y = 0.5f;
+    strBuf = (float*)allocFast(kNumStrings * kStringBuf * sizeof(float));
+    for (int i = 0; i < kNumStrings; ++i) { strs[i].buf = strBuf + i * kStringBuf; strs[i].rng.s ^= 0x1234567u * (i + 1); }
+    gtrBody.set(210.f, 2.5f, kSR);
+    setGtrTone(0);
+    buildPartyGrid();
     hist = (int16_t*)calloc(kHist, sizeof(int16_t));
     delayBuf = (int16_t*)allocFast(kDelayLen * sizeof(int16_t));
     fxDelay = (int16_t*)calloc(kFxDelayLen, sizeof(int16_t));
@@ -835,9 +889,10 @@ struct Engine::Impl {
   }
 
   // ---------------- drums ----------------
-  void triggerPad(int pad, float vel) {
+  void triggerPad(int pad, float vel) { triggerPadKit(kit, pad, vel); }
+  void triggerPadKit(int kitIdx, int pad, float vel) {
     if (pad < 0 || pad > 15) return;
-    const DrumKit& k = kKits[kit];
+    const DrumKit& k = kKits[kitIdx];
     const DrumPad& dp = k.pads[pad];
     if (dp.type == D_HAT) {  // closed hat chokes open hat
       for (auto& d : drums) if (d.active && d.type == D_OHAT) d.dcoef = 0.99f;
@@ -848,6 +903,357 @@ struct Engine::Impl {
     if (!v) { v = &drums[drumRR]; drumRR = (drumRR + 1) % kNumDrumVoices; }
     v->trigger(pad, dp, k.crush, vel, key, ctx.sample);
     padFlash[pad] = 1.f;
+  }
+
+  // ======================================================================== PIANO / GUITAR
+  KeyVoice* allocKey() {
+    KeyVoice* best = nullptr;
+    for (auto& k : keys) if (!k.active) return &k;
+    for (auto& k : keys)  // oldest released voice first, then the oldest of all
+      if (!k.held && !k.sustained && (!best || k.age < best->age)) best = &k;
+    if (best) return best;
+    best = &keys[0];
+    for (auto& k : keys) if (k.age < best->age) best = &k;
+    return best;
+  }
+  KeyVoice* keyStart(int note, float vel, int timbre, uint8_t src) {
+    if (note < 0 || note > 127) return nullptr;
+    KeyVoice* v = nullptr;
+    if (src == 0) for (auto& k : keys) if (k.active && k.src == 0 && k.note == note) { v = &k; break; }
+    if (!v) v = allocKey();
+    v->on(note, vel, timbre, ++keySeq, kSR);
+    v->src = src;
+    return v;
+  }
+  void keyRelease(int note) {
+    for (auto& k : keys)
+      if (k.active && k.src == 0 && k.held && k.note == note) { k.release(); if (pedal) k.sustained = true; }
+  }
+  void setPedal(bool on) {
+    pedal = on;
+    if (!on) for (auto& k : keys) if (k.src == 0) k.sustained = false;
+  }
+  void keysOff() { for (auto& k : keys) if (k.src == 0) { k.release(); k.sustained = false; } }
+  void releaseTrack(int t) {
+    if (t == 1) { gbass.noteOff(); gbassOff = 0; }
+    for (auto& k : keys) if (k.active && k.src == t + 1) { k.release(); k.sustained = false; k.offTicks = 0; }
+  }
+
+  void setGtrTone(int t) {
+    gtrTone = ((t % GT_COUNT) + GT_COUNT) % GT_COUNT;
+    gtrCab.set(gtrTone == GT_ELEC ? 3400.f : 6000.f, 0.7f, kSR);
+  }
+  void pluck(int s, int midi, float vel, int delayMs, int flags) {
+    if (s < 0 || s >= kNumStrings) return;
+    GtrString& g = strs[s];
+    g.pMidi = midi; g.pVel = vel; g.pFlags = (uint8_t)flags; g.pTone = (uint8_t)gtrTone;
+    g.wait = delayMs <= 0 ? 0 : delayMs * kSampleRate / 1000;
+    g.pending = true;
+  }
+  void gtrDampAll() {
+    for (auto& g : strs) { g.pending = false; if (g.active) g.damp(); }
+  }
+
+  // ======================================================================== GRID
+  float gridNote(int track, int deg, int flag) const {
+    static const int base[kGridTracks] = {0, 36, 48, 72, 0};
+    const Scale& sc = kScales[scale];
+    int o = deg >= 0 ? deg / sc.n : -((-deg + sc.n - 1) / sc.n);
+    int i = deg - o * sc.n;
+    float n = (float)(base[track] + key + 12 * o + sc.iv[i] + 12 * ((int8_t)flag >> 4));
+    return clampf(n, 24.f, 104.f);
+  }
+  void evFire(int t, const Ev& e) {
+    float vel = e.vel * (1.f / 127.f);
+    switch (t) {
+      case 0: triggerPadKit(kit, e.note, vel); break;
+      case 4: triggerPadKit(kNumKits - 1, e.note, vel); break;
+      case 1: {
+        gbass.noteOff();
+        gbass.y = 0.35f + 0.5f * vel;
+        gbass.noteOn(gridNote(1, e.note, e.flag), true, ctx);
+        gbassOff = e.len * kTicksPerStep;
+        break;
+      }
+      case 2: {
+        int cnt = (e.flag & 1) ? 4 : 3;
+        for (int k = 0; k < cnt; ++k) {
+          KeyVoice* v = keyStart((int)gridNote(2, e.note + 2 * k, e.flag & 0xF0), vel, KT_STAB, 3);
+          if (v) v->offTicks = e.len * kTicksPerStep;
+        }
+        break;
+      }
+      case 3: {
+        KeyVoice* v = keyStart((int)gridNote(3, e.note, e.flag), vel, KT_BELL, 4);
+        if (v) v->offTicks = e.len * kTicksPerStep;
+        break;
+      }
+    }
+  }
+
+  void gridRecompute() {
+    gAny = false;
+    for (int t = 0; t < kGridTracks; ++t)
+      for (int s = 0; s < kGridScenes; ++s) {
+        if (clips[t][s].kind == GK_NONE) gst[t][s] = GC_EMPTY;
+        else if (gst[t][s] == GC_EMPTY) gst[t][s] = GC_STOP;
+        if (gst[t][s] == GC_PLAY || gst[t][s] == GC_QSTOP) gAny = true;
+      }
+  }
+  void stopCell(int t, int s) {
+    const Clip& c = clips[t][s];
+    if (c.kind == GK_GESTURE && c.slot >= 0) {
+      Performer& pf = gslots[c.slot].perf;
+      pf.down = false; pf.latched = false; pf.v.noteOff();
+    } else {
+      releaseTrack(t);
+    }
+  }
+  void sceneLaunch(int sc) {
+    sc = sc < 0 ? 0 : (sc >= kGridScenes ? kGridScenes - 1 : sc);
+    gScene = sc;
+    for (int t = 0; t < kGridTracks; ++t) {
+      if (clips[t][sc].kind != GK_NONE) {
+        for (int s = 0; s < kGridScenes; ++s) if (s != sc && gst[t][s] == GC_QSTART) gst[t][s] = GC_STOP;
+        if (gst[t][sc] != GC_PLAY) gst[t][sc] = GC_QSTART;
+        else for (int s = 0; s < kGridScenes; ++s) if (gst[t][s] == GC_QSTOP) gst[t][s] = GC_PLAY;
+      } else {
+        for (int s = 0; s < kGridScenes; ++s) {
+          if (gst[t][s] == GC_PLAY) gst[t][s] = GC_QSTOP;
+          else if (gst[t][s] == GC_QSTART) gst[t][s] = GC_STOP;
+        }
+      }
+    }
+  }
+  // Called on the first tick of every bar, before the events of that bar.
+  void gridBoundary() {
+    if (gAuto && gAny) {
+      if (++gAutoBars >= 4) { gAutoBars = 0; sceneLaunch((gScene + 1) % kGridScenes); }
+    } else if (!gAny) {
+      gAutoBars = 0;
+    }
+    for (int t = 0; t < kGridTracks; ++t) {
+      for (int s = 0; s < kGridScenes; ++s) {
+        if (gst[t][s] != GC_QSTART) continue;
+        for (int o = 0; o < kGridScenes; ++o)
+          if (o != s && (gst[t][o] == GC_PLAY || gst[t][o] == GC_QSTOP)) { stopCell(t, o); gst[t][o] = GC_STOP; }
+        gst[t][s] = GC_PLAY;
+      }
+      for (int s = 0; s < kGridScenes; ++s)
+        if (gst[t][s] == GC_QSTOP) { stopCell(t, s); gst[t][s] = GC_STOP; }
+    }
+    if (recPhase == 1) { recPhase = 2; gRecCount = 0; }
+    gridRecompute();
+  }
+  void gridTick() {
+    if (tick == 0 && step == 0) gridBoundary();
+    // keys / bass gates
+    for (auto& k : keys) if (k.active && k.offTicks > 0 && --k.offTicks == 0) k.release();
+    if (gbassOff > 0 && --gbassOff == 0) gbass.noteOff();
+    // record one bar of the live gesture into a slot
+    if (recPhase == 2 && recSlot >= 0) {
+      Layer& L = gslots[recSlot];
+      L.x[tickInBar] = (uint8_t)(live.x * 255.f);
+      L.y[tickInBar] = (uint8_t)(live.y * 255.f);
+      if (live.active()) L.down[tickInBar >> 3] |= (uint8_t)(1u << (tickInBar & 7));
+      else L.down[tickInBar >> 3] &= (uint8_t)~(1u << (tickInBar & 7));
+      if (++gRecCount >= kTicksPerBar) {
+        Clip& c = clips[recT][recS];
+        c.kind = GK_GESTURE; c.slot = (int8_t)recSlot; c.prog = (uint8_t)live.prog; c.arp = live.arp ? 1 : 0; c.mode = (uint8_t)live.mode;
+        slotUsed[recSlot] = true;
+        gst[recT][recS] = GC_QSTART;  // plays from the next bar
+        recPhase = 0; recT = recS = recSlot = -1;
+        live.down = false;
+      }
+    }
+    if (!gAny) return;
+    for (int t = 0; t < kGridTracks; ++t) {
+      for (int s = 0; s < kGridScenes; ++s) {
+        if (gst[t][s] != GC_PLAY && gst[t][s] != GC_QSTOP) continue;
+        const Clip& c = clips[t][s];
+        if (c.kind == GK_NOTES) {
+          if (tick == 0)
+            for (int i = 0; i < c.n; ++i) if (c.ev[i].step == step) evFire(t, c.ev[i]);
+        } else if (c.kind == GK_GESTURE && c.slot >= 0) {
+          Layer& L = gslots[c.slot];
+          Performer& pf = L.perf;
+          pf.down = (L.down[tickInBar >> 3] >> (tickInBar & 7)) & 1;
+          pf.x = L.x[tickInBar] * (1.f / 255.f);
+          pf.y = L.y[tickInBar] * (1.f / 255.f);
+          pf.hold = false;
+          perfControl(pf);
+          perfTick(pf, tick, step);
+        }
+      }
+    }
+  }
+
+  // ---- preset ("PARTY") scenes ----
+  static void addEv(Clip& c, int step, int note, int len = 1, int vel = 100, int flag = 0) {
+    if (c.n >= kMaxEv) return;
+    c.ev[c.n++] = {(uint8_t)step, (int8_t)note, (uint8_t)len, (uint8_t)vel, (uint8_t)flag};
+    c.kind = GK_NOTES;
+  }
+  static uint8_t oct(int o) { return (uint8_t)((o & 15) << 4); }
+  void buildPartyGrid() {
+    for (auto& r : clips) for (auto& c : r) c = Clip();
+    for (auto& r : gst) for (auto& v : r) v = GC_EMPTY;
+    for (int i = 0; i < kGestureSlots; ++i) { slotUsed[i] = false; gslots[i].used = false; }
+    // pads of the HOUSE-style kits: 0 kick, 2 snare, 3 clap, 4 closed hat, 5 open hat, 9 rim, 13 shaker
+    { Clip& c = clips[0][0];  // A: four on the floor, open hats on the off-beat, claps on 2 and 4
+      for (int st = 0; st < 16; st += 4) addEv(c, st, 0, 1, 127);
+      for (int st = 2; st < 16; st += 4) addEv(c, st, 5, 1, 90);
+      addEv(c, 4, 3, 1, 105); addEv(c, 12, 3, 1, 105); }
+    { Clip& c = clips[0][1];  // B: + 16th hats, snare roll in the last beat
+      for (int st = 0; st < 16; st += 4) addEv(c, st, 0, 1, 127);
+      for (int st = 2; st < 16; st += 4) addEv(c, st, 5, 1, 90);
+      for (int st = 1; st < 16; st += 2) addEv(c, st, 4, 1, 60);
+      addEv(c, 4, 3, 1, 105); addEv(c, 12, 2, 1, 90);
+      for (int st = 13; st < 16; ++st) addEv(c, st, 2, 1, 70 + 18 * (st - 13)); }
+    { Clip& c = clips[0][2];  // C: drop - everything
+      for (int st = 0; st < 16; st += 4) addEv(c, st, 0, 1, 127);
+      for (int st = 2; st < 16; st += 4) addEv(c, st, 5, 1, 95);
+      for (int st = 0; st < 16; st += 2) addEv(c, st, 4, 1, 75);
+      for (int st = 3; st < 16; st += 4) addEv(c, st, 13, 1, 70);
+      addEv(c, 4, 3, 1, 115); addEv(c, 12, 3, 1, 115); }
+    { Clip& c = clips[0][3];  // D: break - no kick, rim and shaker
+      addEv(c, 0, 9, 1, 80); addEv(c, 6, 9, 1, 70); addEv(c, 10, 9, 1, 80);
+      for (int st = 1; st < 16; st += 2) addEv(c, st, 13, 1, 55); }
+    { Clip& c = clips[1][0];  // bass A: off-beat root
+      addEv(c, 2, 0, 2, 110); addEv(c, 6, 0, 2, 110); addEv(c, 10, 0, 2, 110); addEv(c, 14, 4, 2, 105); }
+    { Clip& c = clips[1][1];  // bass B: rolling 16ths with octave accents
+      for (int st = 0; st < 16; ++st) addEv(c, st, 0, 1, (st & 3) == 3 ? 125 : 95, (st & 3) == 3 ? oct(1) : 0); }
+    { Clip& c = clips[1][2];  // bass C: bouncing riff
+      static const int8_t r[][2] = {{0, 0}, {2, 0}, {3, 0}, {5, 4}, {6, 0}, {8, 2}, {10, 4}, {11, 2}, {12, 0}, {14, 4}};
+      for (auto& e : r) addEv(c, e[0], e[1], 1, 115, e[0] == 2 ? oct(1) : 0); }
+    { Clip& c = clips[1][3];  // bass D: long notes
+      addEv(c, 0, 0, 8, 105); addEv(c, 8, 4, 8, 100); }
+    { Clip& c = clips[2][0];  // chord A: I stabs on the off-beat
+      for (int st = 2; st < 16; st += 4) addEv(c, st, 0, 1, 100); }
+    { Clip& c = clips[2][1];  // chord B: vi then IV
+      addEv(c, 2, 5, 1, 100); addEv(c, 6, 5, 1, 100); addEv(c, 10, 3, 1, 100); addEv(c, 14, 3, 1, 100); }
+    { Clip& c = clips[2][2];  // chord C: syncopated I - V - vi - IV
+      static const int8_t r[][2] = {{0, 0}, {3, 0}, {4, 4}, {7, 4}, {8, 5}, {11, 5}, {12, 3}, {14, 3}};
+      for (auto& e : r) addEv(c, e[0], e[1], 2, 105, 1); }
+    { Clip& c = clips[2][3];  // chord D: one long IV
+      addEv(c, 0, 3, 16, 85, 1); }
+    // melody: sparkling bell arpeggios (scale degrees, octave nibble = +1 octave)
+    { Clip& c = clips[3][0];
+      static const int8_t d[8] = {0, 2, 4, 0, 4, 2, 4, 2};
+      for (int i = 0; i < 8; ++i) addEv(c, i * 2, d[i], 2, 90, i == 3 ? oct(1) : 0); }
+    { Clip& c = clips[3][1];
+      static const int8_t d[16] = {0, 2, 4, 2, 0, 2, 4, 6, 4, 2, 4, 6, 8, 6, 4, 2};
+      for (int i = 0; i < 16; ++i) addEv(c, i, d[i], 1, 80 + (i & 3) * 8); }
+    { Clip& c = clips[3][2];  // up and down over two octaves
+      static const int8_t d[16] = {0, 2, 4, 0, 2, 4, 2, 0, 4, 2, 0, 4, 2, 0, 2, 4};
+      for (int i = 0; i < 16; ++i) addEv(c, i, d[i], 1, 95, oct(i % 6 < 3 ? 1 : 2)); }
+    { Clip& c = clips[3][3];
+      addEv(c, 0, 4, 8, 85); addEv(c, 8, 2, 8, 80, oct(1)); }
+    // sample chops from the built-in sample (slices: 0-3 vocal, 4-7 stabs, 8-11 brass, 12-15 FX)
+    { Clip& c = clips[4][0]; addEv(c, 6, 1, 1, 110); addEv(c, 14, 0, 1, 110); }
+    { Clip& c = clips[4][1]; addEv(c, 0, 0, 1, 105); addEv(c, 6, 2, 1, 105); addEv(c, 11, 1, 1, 105); addEv(c, 14, 0, 1, 105); }
+    { Clip& c = clips[4][2]; addEv(c, 0, 8, 1, 115); addEv(c, 3, 9, 1, 105); addEv(c, 6, 10, 1, 105); addEv(c, 10, 8, 1, 115); addEv(c, 14, 11, 1, 105); }
+    { Clip& c = clips[4][3]; addEv(c, 0, 13, 1, 100); addEv(c, 12, 15, 1, 100); }
+    presetMask = 0;
+    for (int t = 0; t < kGridTracks; ++t)
+      for (int s = 0; s < kGridScenes; ++s) {
+        if (clips[t][s].kind != GK_NONE) { presetMask |= 1u << (t * kGridScenes + s); gst[t][s] = GC_STOP; }
+      }
+    gScene = -1; gAny = false; recPhase = 0; recT = recS = recSlot = -1;
+  }
+  void gridStopHard() {
+    for (int t = 0; t < kGridTracks; ++t) {
+      for (int s = 0; s < kGridScenes; ++s) {
+        if (gst[t][s] == GC_PLAY || gst[t][s] == GC_QSTOP) stopCell(t, s);
+        if (gst[t][s] != GC_EMPTY) gst[t][s] = GC_STOP;
+      }
+      releaseTrack(t);
+    }
+    gridRecompute();
+  }
+  void gridResetAll() {
+    gridStopHard();
+    for (auto& k : keys) if (k.src) k.hardStop();
+    buildPartyGrid();
+  }
+  void gridClearCell(int t, int s) {
+    if (t < 0 || t >= kGridTracks || s < 0 || s >= kGridScenes) return;
+    if (gst[t][s] == GC_PLAY || gst[t][s] == GC_QSTOP) stopCell(t, s);
+    Clip& c = clips[t][s];
+    if (c.kind == GK_GESTURE && c.slot >= 0) slotUsed[c.slot] = false;
+    c = Clip();
+    gst[t][s] = GC_EMPTY;
+    gridRecompute();
+  }
+  void gridRecStart(int t, int s) {
+    if (t < 0 || t >= kGridTracks || s < 0 || s >= kGridScenes || clips[t][s].kind != GK_NONE || recPhase) return;
+    int slot = -1;
+    for (int i = 0; i < kGestureSlots; ++i) if (!slotUsed[i]) { slot = i; break; }
+    if (slot < 0) return;
+    Layer& L = gslots[slot];
+    memset(L.down, 0, sizeof(L.down));
+    configurePerformer(L.perf, live.mode, live.prog);
+    if (!(live.mode == 2) && kSynthProgs[live.prog].osc == O_PLUCK) L.perf.v.ensureKs();
+    L.perf.arp = live.arp;
+    recT = t; recS = s; recSlot = slot; recPhase = 1;
+  }
+
+  int gridSaveTo(uint8_t* out, int maxLen) const {
+    if (maxLen < 8) return 0;
+    uint32_t cleared = 0;
+    int cnt = 0;
+    for (int i = 0; i < kGridCells; ++i) {
+      const Clip& c = clips[i / kGridScenes][i % kGridScenes];
+      if ((presetMask >> i & 1) && c.kind != GK_NOTES) cleared |= 1u << i;
+      if (c.kind == GK_GESTURE && c.slot >= 0) ++cnt;
+    }
+    int need = 8 + cnt * 411;
+    if (need > maxLen) return 0;
+    out[0] = 'C'; out[1] = 'W'; out[2] = 'G'; out[3] = 1;
+    out[4] = (uint8_t)cleared; out[5] = (uint8_t)(cleared >> 8); out[6] = (uint8_t)(cleared >> 16);
+    out[7] = (uint8_t)cnt;
+    int p = 8;
+    for (int i = 0; i < kGridCells; ++i) {
+      const Clip& c = clips[i / kGridScenes][i % kGridScenes];
+      if (c.kind != GK_GESTURE || c.slot < 0) continue;
+      const Layer& L = gslots[c.slot];
+      out[p++] = (uint8_t)i; out[p++] = c.prog; out[p++] = (uint8_t)(c.arp | (c.mode << 1));
+      memcpy(out + p, L.x, kTicksPerBar); p += kTicksPerBar;
+      memcpy(out + p, L.y, kTicksPerBar); p += kTicksPerBar;
+      memcpy(out + p, L.down, kTicksPerBar / 8); p += kTicksPerBar / 8;
+    }
+    return p;
+  }
+  void gridLoadFrom(const uint8_t* d, int len) {
+    gridResetAll();
+    if (!d || len < 8 || d[0] != 'C' || d[1] != 'W' || d[2] != 'G' || d[3] != 1) return;
+    uint32_t cleared = d[4] | (d[5] << 8) | (d[6] << 16);
+    int cnt = d[7];
+    if (cnt > kGestureSlots || len < 8 + cnt * 411) cnt = 0;
+    for (int i = 0; i < kGridCells; ++i) if (cleared >> i & 1) gridClearCell(i / kGridScenes, i % kGridScenes);
+    int p = 8;
+    for (int n = 0; n < cnt; ++n) {
+      int idx = d[p]; uint8_t prog = d[p + 1], fl = d[p + 2]; p += 3;
+      int t = idx / kGridScenes, s = idx % kGridScenes;
+      bool ok = idx < kGridCells && prog < kNumSynthProgs;
+      if (ok) gridClearCell(t, s);
+      int slot = -1;
+      for (int i = 0; i < kGestureSlots; ++i) if (!slotUsed[i]) { slot = i; break; }
+      if (ok && slot >= 0) {
+        Layer& L = gslots[slot];
+        memcpy(L.x, d + p, kTicksPerBar); memcpy(L.y, d + p + kTicksPerBar, kTicksPerBar);
+        memcpy(L.down, d + p + 2 * kTicksPerBar, kTicksPerBar / 8);
+        configurePerformer(L.perf, (fl >> 1) & 1 ? 2 : 0, prog);
+        if (kSynthProgs[prog].osc == O_PLUCK) L.perf.v.ensureKs();
+        L.perf.arp = fl & 1;
+        Clip& c = clips[t][s];
+        c.kind = GK_GESTURE; c.slot = (int8_t)slot; c.prog = prog; c.arp = fl & 1; c.mode = (fl >> 1) & 1 ? 2 : 0;
+        slotUsed[slot] = true;
+        gst[t][s] = GC_STOP;
+      }
+      p += 2 * kTicksPerBar + kTicksPerBar / 8;
+    }
+    gridRecompute();
   }
 
   // ---------------- performer logic ----------------
@@ -932,7 +1338,7 @@ struct Engine::Impl {
       Layer& L = layers[i];
       if (!L.used || i == recLayer) continue;
       Performer& pf = L.perf;
-      if (!loopPlay) { pf.down = false; if (pf.v.gate) pf.v.noteOff(); continue; }
+      if (!loopPlay || gAny) { pf.down = false; if (pf.v.gate) pf.v.noteOff(); continue; }
       pf.down = (L.down[tickInBar >> 3] >> (tickInBar & 7)) & 1;
       pf.x = L.x[tickInBar] * (1.f / 255.f);
       pf.y = L.y[tickInBar] * (1.f / 255.f);
@@ -941,6 +1347,7 @@ struct Engine::Impl {
       perfTick(pf, tick, step);
     }
     perfTick(live, tick, step);
+    gridTick();
 
     // advance
     if (++tick >= kTicksPerStep) {
@@ -1020,6 +1427,29 @@ struct Engine::Impl {
         case C_VOL: vol = clampf(c.x, 0, 1.5f); break;
         case C_SEED: seedParty(); break;
         case C_SPACE: space = clampf(c.x, 0, 1); break;
+        case C_KEYON: keyStart(c.a, c.x, c.b, 0); break;
+        case C_KEYOFF: keyRelease(c.a); break;
+        case C_KEYSTOP: keysOff(); break;
+        case C_KEYSUS: setPedal(c.a != 0); break;
+        case C_GPLUCK: pluck(c.a, c.b, c.x, c.c & 0xFFFF, c.c >> 16); break;
+        case C_GDAMP: gtrDampAll(); break;
+        case C_GTONE: setGtrTone(c.a); break;
+        case C_GTOGGLE: {
+          int t = c.a, s2 = c.b;
+          if (t < 0 || t >= kGridTracks || s2 < 0 || s2 >= kGridScenes) break;
+          uint8_t& st = gst[t][s2];
+          if (clips[t][s2].kind == GK_NONE) break;
+          st = st == GC_STOP ? GC_QSTART : (st == GC_PLAY ? GC_QSTOP : (st == GC_QSTART ? GC_STOP : GC_PLAY));
+          break;
+        }
+        case C_GSCENE: sceneLaunch(c.a); break;
+        case C_GSTOP: gridStopHard(); recPhase = 0; recT = recS = recSlot = -1; break;
+        case C_GREC: gridRecStart(c.a, c.b); break;
+        case C_GRECCANCEL: recPhase = 0; recT = recS = recSlot = -1; break;
+        case C_GCLEAR: gridClearCell(c.a, c.b); break;
+        case C_GRESET: gridResetAll(); break;
+        case C_GAUTO: gAuto = c.a != 0; gAutoBars = 0; break;
+        case C_GLOAD: gridLoadFrom(stage, stageLen); break;
       }
       t = (t + 1) & (kQ - 1);
     }
@@ -1150,6 +1580,41 @@ struct Engine::Impl {
     for (int i = 0; i < n; ++i) { synthBus[i] = 0; drumBus[i] = 0; sendBus[i] = 0; }
     live.v.render(synthBus, n, ctx, sendBus);
     for (auto& L : layers) if (L.used) L.perf.v.render(synthBus, n, ctx, sendBus);
+    // PIANO keys / GRID chords + melody
+    for (auto& k : keys) if (k.active) { k.control(kSR); k.render(synthBus, sendBus, n, kSR); }
+    // GRID bass + recorded gesture clips
+    if (!gbass.silent()) { gbass.control(ctx, n); gbass.render(synthBus, n, ctx, sendBus); }
+    for (int i = 0; i < kGestureSlots; ++i)
+      if (slotUsed[i] && !gslots[i].perf.v.silent()) {
+        gslots[i].perf.v.control(ctx, n);
+        gslots[i].perf.v.render(synthBus, n, ctx, sendBus);
+      }
+    // GUITAR strings
+    {
+      bool any = false;
+      for (auto& g : strs) {
+        if (g.pending) {
+          g.wait -= n;
+          if (g.wait <= 0) {
+            g.pending = false;
+            g.excite(g.pMidi, g.pVel, g.pTone, (g.pFlags & 1) != 0, (g.pFlags & 2) != 0, kSR);
+          }
+        }
+        any |= g.active;
+      }
+      if (any) {
+        float gb[kChunk];
+        for (int i = 0; i < n; ++i) gb[i] = 0;
+        for (auto& g : strs) g.render(gb, n);
+        for (int i = 0; i < n; ++i) {
+          float x = gb[i], o;
+          if (gtrTone == GT_ELEC) o = gtrCab.lp(softclip(x * 3.2f)) * 0.42f;
+          else o = (x + 0.55f * gtrBody.bp(x)) * 0.62f;
+          synthBus[i] += o;
+          sendBus[i] += o * 0.12f;
+        }
+      }
+    }
     for (auto& d : drums) {
       if (!d.active) continue;
       for (int i = 0; i < n && d.active; ++i) drumBus[i] += d.tick(ctx.sample);
@@ -1262,6 +1727,70 @@ const int16_t* Engine::defaultSample(int& samples, int& sampleRate) const {
   samples = impl_->defLen; sampleRate = kDefaultSampleRate;
   return impl_->defSample;
 }
+void Engine::keyOn(int note, float v, int timbre) { PUSH(C_KEYON, note, timbre < 0 || timbre >= KT_COUNT ? 0 : timbre, 0, clampf(v, 0, 1), 0, nullptr); }
+void Engine::keyOff(int note) { PUSH(C_KEYOFF, note, 0, 0, 0, 0, nullptr); }
+void Engine::keysAllOff() { PUSH(C_KEYSTOP, 0, 0, 0, 0, 0, nullptr); }
+void Engine::keysSustain(bool on) { PUSH(C_KEYSUS, on ? 1 : 0, 0, 0, 0, 0, nullptr); }
+void Engine::gtrPluck(int s, int midi, float v, int delayMs, int flags) {
+  PUSH(C_GPLUCK, s, midi, (delayMs < 0 ? 0 : (delayMs > 2000 ? 2000 : delayMs)) | (flags << 16), clampf(v, 0, 1), 0, nullptr);
+}
+void Engine::gtrDamp() { PUSH(C_GDAMP, 0, 0, 0, 0, 0, nullptr); }
+void Engine::gtrSetTone(int t) { PUSH(C_GTONE, t, 0, 0, 0, 0, nullptr); }
+void Engine::gridToggle(int t, int s) { PUSH(C_GTOGGLE, t, s, 0, 0, 0, nullptr); }
+void Engine::gridScene(int s) { PUSH(C_GSCENE, s, 0, 0, 0, 0, nullptr); }
+void Engine::gridStopAll() { PUSH(C_GSTOP, 0, 0, 0, 0, 0, nullptr); }
+void Engine::gridRecord(int t, int s) { PUSH(C_GREC, t, s, 0, 0, 0, nullptr); }
+void Engine::gridCancelRecord() { PUSH(C_GRECCANCEL, 0, 0, 0, 0, 0, nullptr); }
+void Engine::gridClear(int t, int s) { PUSH(C_GCLEAR, t, s, 0, 0, 0, nullptr); }
+void Engine::gridReset() { PUSH(C_GRESET, 0, 0, 0, 0, 0, nullptr); }
+void Engine::gridAuto(bool on) { PUSH(C_GAUTO, on ? 1 : 0, 0, 0, 0, 0, nullptr); }
+void Engine::gridLoad(const uint8_t* d, int n) {
+  if (!d || n < 8 || n > (int)sizeof(impl_->stage)) { PUSH(C_GRESET, 0, 0, 0, 0, 0, nullptr); return; }
+  memcpy(impl_->stage, d, (size_t)n);
+  impl_->stageLen = n;
+  PUSH(C_GLOAD, 0, 0, 0, 0, 0, nullptr);
+}
+int Engine::gridSave(uint8_t* out, int maxLen) const { return impl_->gridSaveTo(out, maxLen); }
+void Engine::gridView(GridView& v) const {
+  const Impl& I = *impl_;
+  for (int t = 0; t < kGridTracks; ++t)
+    for (int s = 0; s < kGridScenes; ++s) { v.state[t][s] = I.gst[t][s]; v.kind[t][s] = I.clips[t][s].kind; }
+  v.scene = I.gScene; v.recTrack = I.recT; v.recScene = I.recS; v.recPhase = I.recPhase;
+  int fr = 0;
+  for (int i = 0; i < kGestureSlots; ++i) if (!I.slotUsed[i]) ++fr;
+  v.freeSlots = fr; v.autoOn = I.gAuto; v.anyPlaying = I.gAny;
+  v.barPos = I.tickInBar / (float)kTicksPerBar;
+}
+void Engine::memoryReport(int out[3]) {
+  Impl* I = nullptr;
+  out[0] = (int)sizeof(Impl);
+  out[1] = (int)(sizeof(I->keys) + sizeof(I->strs)) + kNumStrings * kStringBuf * (int)sizeof(float);
+  out[2] = (int)(sizeof(I->clips) + sizeof(I->gslots) + sizeof(I->stage) + sizeof(I->gbass));
+}
+uint16_t Engine::scaleMask(int scale) {
+  const Scale& s = kScales[((scale % kNumScales) + kNumScales) % kNumScales];
+  uint16_t m = 0;
+  for (int i = 0; i < s.n; ++i) m |= (uint16_t)(1u << s.iv[i]);
+  return m;
+}
+int Engine::chordNotes(int scale, int note, int key, int count, int* out) {
+  const Scale& s = kScales[((scale % kNumScales) + kNumScales) % kNumScales];
+  int rel = (((note - key) % 12) + 12) % 12;
+  int d = -1;
+  for (int i = 0; i < s.n; ++i) if (s.iv[i] == rel) d = i;
+  out[0] = note;
+  if (count < 2) return 1;
+  if (d < 0 || s.n < 5 || s.n > 8) {  // outside the scale / odd scale: plain major triad, dominant 7th
+    static const int st[4] = {0, 4, 7, 10};
+    for (int i = 1; i < count && i < 4; ++i) out[i] = note + st[i];
+    return count < 4 ? count : 4;
+  }
+  for (int i = 1; i < count && i < 4; ++i) {
+    int dd = d + 2 * i;
+    out[i] = note + (s.iv[dd % s.n] + 12 * (dd / s.n)) - s.iv[d];
+  }
+  return count < 4 ? count : 4;
+}
 #undef PUSH
 
 void Engine::render(int16_t* out, int n) { impl_->render(out, n); }
@@ -1280,7 +1809,7 @@ void Engine::meters(EngineMeters& m) const {
   for (const auto& l : I.layers) if (l.used) ++layers;
   m.loopLayers = layers;
   m.loopRec = I.recLayer >= 0;
-  m.loopPlay = I.loopPlay && layers > 0;
+  m.loopPlay = I.loopPlay && layers > 0 && !I.gAny;  // GRID playback pauses the KAOS loop layers
   m.playhead = I.live.v.playhead(I.ctx);
 }
 

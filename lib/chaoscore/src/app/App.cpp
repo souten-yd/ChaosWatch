@@ -5,7 +5,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "engine/Chords.h"
 #include "engine/Engine.h"
+#include "engine/PlayVoices.h"
 #include "ui/Ui.h"
 
 namespace cw {
@@ -15,7 +17,8 @@ constexpr uint32_t kHoldMs = 420;
 constexpr uint32_t kTrailLifeMs = 650;
 constexpr float kMaxRecSeconds = 6.f;
 constexpr uint32_t kSettingsMagicV1 = 0xC0DE0102;  // before presets existed
-constexpr uint32_t kSettingsMagic = 0xC0DE0103;
+constexpr uint32_t kSettingsMagicV2 = 0xC0DE0103;  // presets
+constexpr uint32_t kSettingsMagic = 0xC0DE0104;    // + play modes
 constexpr uint32_t kConfirmMs = 3000;
 enum Preset { PRESET_PARTY = 0, PRESET_EMPTY = 1 };
 const char* const kPresetNames[] = {"PARTY", "EMPTY"};
@@ -27,16 +30,23 @@ constexpr int kPartyFx = 4;      // DELAY
 constexpr int kPartyProg = 4;    // SUPRSAW
 constexpr int kPartyKit = 1;     // HOUSE
 
-const char* const kModeNames[] = {"KAOS", "PADS", "SAMPLE"};
+const char* const kPianoNames[] = {"E.PIANO", "GRAND", "ORGAN"};
+const char* const kChordModeNames[] = {"OFF", "TRIAD", "7TH"};
+const char* const kToneNames[] = {"STEEL", "NYLON", "ELEC"};
+const char* const kSpeedNames[] = {"SLOW", "MID", "FAST"};
+constexpr int kStrumMs[3] = {20, 10, 4};
+constexpr int kChordCount[3] = {1, 3, 4};
 const char* const kThemeNames[] = {"SEGMENT", "CALC", "GAMEWTCH", "NEON", "BLUEPRNT"};
 const char* const kMotionNames[] = {"SMOOTH", "STEPPED"};
 
 enum MenuItem {
   MI_THEME, MI_MOTION, MI_SCALE, MI_KEY, MI_OCT, MI_BPM, MI_FX, MI_TILT, MI_VOL,
-  MI_PRESET, MI_DELSMPL, MI_DELLOOP, MI_RESET, MI_LAUNCH, MI_COUNT
+  MI_PIANO, MI_GUITAR, MI_GRID,  // which of the play modes the blue key cycles through
+  MI_PRESET, MI_DELSMPL, MI_DELLOOP, MI_GRIDRST, MI_RESET, MI_LAUNCH, MI_COUNT
 };
 const char* const kMenuLabels[MI_COUNT] = {"THEME", "MOTION", "SCALE", "KEY", "OCTAVE", "BPM", "FX", "TILT", "VOLUME",
-                                           "PRESET", "DEL SMPL", "DEL LOOP", "RESET", "LAUNCHER"};
+                                           "PIANO", "GUITAR", "GRID",
+                                           "PRESET", "DEL SMPL", "DEL LOOP", "GRID RST", "RESET", "LAUNCHER"};
 
 // Saved blob (NVS "chaoswatch"/"cfg"). V1 is the original layout; V2 only appends fields,
 // so the common prefix can be read through SettingsV1 for both.
@@ -54,6 +64,12 @@ struct Settings {
   uint8_t preset;    // PRESET_PARTY / PRESET_EMPTY
   uint8_t seedLoop;  // 1 = load the PARTY loop at boot
   uint8_t rsv[2];
+};
+// V3 = V2 + the play modes (append-only: the V2 prefix is read through `v2`).
+struct Settings3 {
+  Settings v2;  // magic = kSettingsMagic
+  uint16_t modeMask;
+  uint8_t pianoTimbre, pianoOct, chordMode, gtrTone, gtrCapo, gtrSpeed, gridAuto, rsv[3];
 };
 
 // Touch trail timestamps are kept outside UiModel (the UI only sees ages).
@@ -77,6 +93,8 @@ void App::init(Engine* engine, Platform* platform) {
   if (loadSettings()) gArp = preset_ == PRESET_PARTY;  // arp state is part of the preset, not saved
   pushToEngine(preset_ == PRESET_PARTY && seedLoop_);
   useDefaultSample();
+  loadGrid();
+  rebuildChords();
   rebuildMenu();
 }
 
@@ -102,6 +120,7 @@ void App::presetVars(int preset) {
   gArp = party;
   gHold = false;
   m_.mode = Mode::KAOS;
+  // the play modes keep their own settings (they are not part of the preset)
 }
 
 void App::pushToEngine(bool seed) {
@@ -112,8 +131,10 @@ void App::pushToEngine(bool seed) {
   e_->setMasterVolume(gVol / 10.f);
   e_->setSpace(preset_ == PRESET_PARTY ? 0.75f : 0.5f);
   for (int md = 0; md < 3; ++md) e_->setProgram(md, programIdx_[md]);
-  e_->setMode((int)m_.mode);
+  e_->setMode(desc(m_.mode).engineMode);
   e_->setArp(gArp);
+  e_->gtrSetTone(gtrTone_);
+  e_->gridAuto(gridAuto_);
   e_->setHold(gHold);
   if (seed) e_->seedPartyLoop();  // after scale/kit so the bass follows the key
 }
@@ -191,21 +212,48 @@ void App::keyTap(Key k) {
     else menuTap(m_.menuSel);
     return;
   }
-  int md = (int)m_.mode;
   if (k == Key::A) {
-    programIdx_[md] = (programIdx_[md] + 1) % Engine::numPrograms(md);
-    applyProgram();
-    toast(Engine::programName(md, programIdx_[md]));
+    (this->*desc(m_.mode).yellow)();
     p_->vibrate(18, 160);
   } else {
-    md = (md + 1) % (int)Mode::COUNT;
-    m_.mode = (Mode)md;
-    e_->setMode(md);
-    e_->touch(false, m_.tx, 1.f - m_.ty);
-    lastPad_ = -1;
-    toast(kModeNames[md]);
+    nextMode();
     p_->vibrate(28, 200);
   }
+}
+
+// ---------------------------------------------------------------- mode table
+// name, engine performer mode, bezel labels (12 / 3 / 6 / 9 o'clock), handlers:
+// touch, bezel button, yellow tap, enter, leave, per-frame update.
+static const App::ModeDesc kModes[(int)Mode::COUNT] = {
+  {"KAOS", 0, {"LOOP", "ARP", "HOLD", "CLEAR"}, &App::touchXY, &App::ringXY, &App::yellowXY, nullptr, nullptr, &App::updXY},
+  {"PADS", 1, {"PLAY", "REC", "CLEAR", "FILL"}, &App::touchPads, &App::ringPads, &App::yellowPads, nullptr, nullptr, &App::updPads},
+  {"SAMPLE", 2, {"LOOP", "ARP", "HOLD", "CLEAR"}, &App::touchXY, &App::ringXY, &App::yellowXY, nullptr, nullptr, &App::updXY},
+  {"PIANO", 0, {"OCT+", "CHORD", "SUS", "OCT-"}, &App::touchPiano, &App::ringPiano, &App::yellowPiano, nullptr, &App::leavePiano, &App::updPiano},
+  {"GUITAR", 0, {"MUTE", "PM", "CAPO", "SPEED"}, &App::touchGuitar, &App::ringGuitar, &App::yellowGuitar, nullptr, &App::leaveGuitar, &App::updGuitar},
+  {"GRID", 0, {"REC", "STOP", "CLEAR", "AUTO"}, &App::touchGrid, &App::ringGrid, &App::yellowXY, nullptr, &App::leaveGrid, &App::updGrid},
+};
+const App::ModeDesc& App::desc(Mode md) const { return kModes[(int)md < (int)Mode::COUNT ? (int)md : 0]; }
+bool App::modeEnabled(int md) const { return md < 3 || ((modeMask_ >> md) & 1); }
+
+void App::setMode(Mode md) {
+  if (md == m_.mode) return;
+  const ModeDesc& old = desc(m_.mode);
+  if (old.leave) (this->*old.leave)();
+  m_.mode = md;
+  e_->setMode(desc(md).engineMode);
+  e_->touch(false, m_.tx, 1.f - m_.ty);
+  lastPad_ = -1;
+  recArm_ = clearArm_ = false;
+  if (desc(md).enter) (this->*desc(md).enter)();
+  toast(desc(md).name);
+}
+void App::nextMode() {
+  int md = (int)m_.mode;
+  for (int i = 0; i < (int)Mode::COUNT; ++i) {
+    md = (md + 1) % (int)Mode::COUNT;
+    if (modeEnabled(md)) break;
+  }
+  setMode((Mode)md);
 }
 
 void App::keyHoldStart(Key k) {
@@ -288,24 +336,28 @@ void App::onTouch(bool down, int px, int py) {
     return;
   }
 
-  if (m_.mode == Mode::PADS) {
-    if (down) {
-      int pad = layout::padAt(px, py);
-      if (pad >= 0 && pad != lastPad_) {
-        e_->padHit(pad, 0.95f);
-        m_.selectedPad = pad;
-        gFillStep = -1;
-        p_->vibrate(6, 90);
-      }
-      lastPad_ = pad;
-    } else {
-      lastPad_ = -1;
-    }
-    return;
-  }
+  TouchEv ev{down, edgeDown, edgeUp, px, py, tx, ty};
+  (this->*desc(m_.mode).touch)(ev);
+}
 
-  // KAOS / SAMPLE: XY pad. Engine Y is "up = more".
-  if (down || edgeUp) e_->touch(down, tx, 1.f - ty);
+// KAOS / SAMPLE (and the GRID recording pad): XY pad. Engine Y is "up = more".
+void App::touchXY(const TouchEv& t) {
+  if (t.down || t.edgeUp) e_->touch(t.down, t.tx, 1.f - t.ty);
+}
+
+void App::touchPads(const TouchEv& t) {
+  if (t.down) {
+    int pad = layout::padAt(t.px, t.py);
+    if (pad >= 0 && pad != lastPad_) {
+      e_->padHit(pad, 0.95f);
+      m_.selectedPad = pad;
+      gFillStep = -1;
+      p_->vibrate(6, 90);
+    }
+    lastPad_ = pad;
+  } else {
+    lastPad_ = -1;
+  }
 }
 
 void App::onTilt(float x, float y) {
@@ -331,8 +383,7 @@ void App::onSampleRecorded(const int16_t* data, int samples, int sampleRate) {
     programIdx_[1] = Engine::numPrograms(1) - 1;  // MIC kit
     e_->setProgram(1, programIdx_[1]);
   } else if (m_.mode == Mode::KAOS) {
-    m_.mode = Mode::SAMPLE;
-    e_->setMode(2);
+    setMode(Mode::SAMPLE);
   }
   static char t[16];
   snprintf(t, sizeof t, "SMPL %.1fS", m_.sampleSeconds);
@@ -344,8 +395,10 @@ void App::setBattery(int pct, bool charging) { m_.batteryPct = pct; m_.charging 
 void App::setFps(float fps) { m_.fps = fps; }
 
 // ---------------------------------------------------------------- ring buttons
-void App::ringPress(int idx) {
-  if (m_.mode == Mode::PADS) {
+void App::ringPress(int idx) { (this->*desc(m_.mode).ringBtn)(idx); }
+
+void App::ringPads(int idx) {
+  {
     switch (idx) {
       case 0: gSeqPlay = !gSeqPlay; e_->seqPlay(gSeqPlay); toast(gSeqPlay ? "PLAY" : "STOP"); break;
       case 1:
@@ -357,8 +410,10 @@ void App::ringPress(int idx) {
       case 2: e_->seqClear(); toast("CLEAR"); break;
       case 3: gFill = !gFill; toast(gFill ? "FILL ON" : "FILL OFF"); break;
     }
-    return;
   }
+}
+
+void App::ringXY(int idx) {
   switch (idx) {
     case 0: e_->loopCmd(0); toast("LOOP REC"); break;
     case 1: gArp = !gArp; e_->setArp(gArp); toast(gArp ? "ARP ON" : "ARP OFF"); break;
@@ -398,6 +453,12 @@ void App::menuTap(int row) {
     case MI_FX: gFxType = (gFxType + 1) % Engine::numFx(); e_->setFxType(gFxType); break;
     case MI_TILT: tiltOn_ = !tiltOn_; e_->setTiltEnabled(tiltOn_); break;
     case MI_VOL: gVol = gVol % 10 + 1; e_->setMasterVolume(gVol / 10.f); break;
+    case MI_PIANO: case MI_GUITAR: case MI_GRID: {
+      int md = item == MI_PIANO ? (int)Mode::PIANO : (item == MI_GUITAR ? (int)Mode::GUITAR : (int)Mode::GRID);
+      modeMask_ ^= (uint16_t)(1u << md);
+      if (!modeEnabled((int)m_.mode)) setMode(Mode::KAOS);
+      break;
+    }
     default: menuAction(item); break;
   }
   rebuildMenu();
@@ -434,7 +495,14 @@ void App::menuAction(int item) {
       saveSettings();
       toast("LOOP CLR");
       break;
+    case MI_GRIDRST:  // the PARTY scenes again, recorded clips gone
+      e_->gridReset();
+      gridSavePending_ = true; gridSaveMs_ = nowMs_;  // saved once the audio task has applied it
+      toast("GRID RST");
+      break;
     case MI_RESET:  // everything back to the factory state (PARTY, built-in sample, demo pad pattern)
+      e_->gridReset();
+      gridSavePending_ = true; gridSaveMs_ = nowMs_;
       e_->setSample(nullptr, 0, 0);
       applyPreset(PRESET_PARTY);
       e_->seqReset();
@@ -466,6 +534,9 @@ void App::rebuildMenu() {
       case MI_FX: snprintf(v, 12, "%s", Engine::fxName(gFxType)); break;
       case MI_TILT: snprintf(v, 12, "%s", tiltOn_ ? "ON" : "OFF"); break;
       case MI_VOL: snprintf(v, 12, "%d", gVol); break;
+      case MI_PIANO: snprintf(v, 12, "%s", modeEnabled((int)Mode::PIANO) ? "ON" : "OFF"); break;
+      case MI_GUITAR: snprintf(v, 12, "%s", modeEnabled((int)Mode::GUITAR) ? "ON" : "OFF"); break;
+      case MI_GRID: snprintf(v, 12, "%s", modeEnabled((int)Mode::GRID) ? "ON" : "OFF"); break;
       case MI_PRESET:
         if (armed) snprintf(v, 12, "->%s", kPresetNames[1 - preset_]);
         else snprintf(v, 12, "%s", kPresetNames[preset_]);
@@ -483,8 +554,19 @@ void App::rebuildMenu() {
 
 // ---------------------------------------------------------------- misc
 void App::applyProgram() {
-  int md = (int)m_.mode;
+  int md = desc(m_.mode).engineMode;
   e_->setProgram(md, programIdx_[md]);
+}
+void App::yellowXY() {  // KAOS / SAMPLE (and GRID: the recording instrument = KAOS program)
+  int md = m_.mode == Mode::SAMPLE ? 2 : 0;
+  programIdx_[md] = (programIdx_[md] + 1) % Engine::numPrograms(md);
+  e_->setProgram(md, programIdx_[md]);
+  toast(Engine::programName(md, programIdx_[md]));
+}
+void App::yellowPads() {
+  programIdx_[1] = (programIdx_[1] + 1) % Engine::numPrograms(1);
+  e_->setProgram(1, programIdx_[1]);
+  toast(Engine::programName(1, programIdx_[1]));
 }
 
 void App::toast(const char* t) {
@@ -493,7 +575,8 @@ void App::toast(const char* t) {
 }
 
 void App::saveSettings() {
-  Settings s{};
+  Settings3 s3{};
+  Settings& s = s3.v2;
   s.magic = kSettingsMagic;
   s.theme = (uint8_t)m_.theme; s.motion = (uint8_t)m_.motion;
   s.scale = (uint8_t)scaleIdx_; s.key = (uint8_t)key_; s.oct = (uint8_t)octaves_;
@@ -502,15 +585,20 @@ void App::saveSettings() {
   for (int i = 0; i < 3; ++i) s.prog[i] = (uint8_t)programIdx_[i];
   s.preset = (uint8_t)preset_;
   s.seedLoop = seedLoop_ ? 1 : 0;
-  p_->saveSettings(&s, sizeof s);
+  s3.modeMask = modeMask_;
+  s3.pianoTimbre = (uint8_t)pianoTimbre_; s3.pianoOct = (uint8_t)pianoOct_; s3.chordMode = (uint8_t)chordMode_;
+  s3.gtrTone = (uint8_t)gtrTone_; s3.gtrCapo = (uint8_t)gtrCapo_; s3.gtrSpeed = (uint8_t)gtrSpeed_;
+  s3.gridAuto = gridAuto_ ? 1 : 0;
+  p_->saveSettings(&s3, sizeof s3);
 }
 
 bool App::loadSettings() {
-  alignas(4) uint8_t buf[sizeof(Settings)] = {};
+  alignas(4) uint8_t buf[sizeof(Settings3)] = {};
   int n = p_->loadSettings(buf, (int)sizeof buf);
-  const SettingsV1& s = *(const SettingsV1*)buf;  // common prefix of V1 and V2
+  const SettingsV1& s = *(const SettingsV1*)buf;  // common prefix of V1, V2 and V3
   bool v1 = n == (int)sizeof(SettingsV1) && s.magic == kSettingsMagicV1;
-  bool v2 = n == (int)sizeof(Settings) && s.magic == kSettingsMagic;
+  bool v3 = n == (int)sizeof(Settings3) && s.magic == kSettingsMagic;
+  bool v2 = (n == (int)sizeof(Settings) && s.magic == kSettingsMagicV2) || v3;
   if (!v1 && !v2) return false;
   m_.theme = (Theme)(s.theme % (int)Theme::COUNT);
   m_.motion = (Motion)(s.motion % (int)Motion::COUNT);
@@ -526,6 +614,17 @@ bool App::loadSettings() {
     const Settings& s2 = *(const Settings*)buf;
     preset_ = s2.preset == PRESET_EMPTY ? PRESET_EMPTY : PRESET_PARTY;
     seedLoop_ = s2.seedLoop != 0;
+    if (v3) {
+      const Settings3& s3 = *(const Settings3*)buf;
+      modeMask_ = (uint16_t)(s3.modeMask | 0x7);
+      pianoTimbre_ = s3.pianoTimbre % kNumPianoTimbres;
+      pianoOct_ = s3.pianoOct > 3 ? 1 : s3.pianoOct;
+      chordMode_ = s3.chordMode % 3;
+      gtrTone_ = s3.gtrTone % 3;
+      gtrCapo_ = s3.gtrCapo > 5 ? 0 : s3.gtrCapo;
+      gtrSpeed_ = s3.gtrSpeed % 3;
+      gridAuto_ = s3.gridAuto != 0;
+    }
   } else {  // saved by an older firmware: keep the user's own settings, add the PARTY loop
     preset_ = PRESET_PARTY;
     seedLoop_ = true;
@@ -580,22 +679,7 @@ void App::update(uint32_t nowMs) {
   m_.playing = gSeqPlay || em.loopPlay || m_.note >= 0;
   for (int i = 0; i < kNumPads; ++i) m_.seq[i] = e_->seqRow(i);
 
-  // FILL: note-repeat the held pad on every 16th
-  if (m_.mode == Mode::PADS && gFill && touchWasDown_ && lastPad_ >= 0 && touchStartRing_ < 0 && !fxHeld_) {
-    if (em.step != gFillStep) {
-      if (gFillStep >= 0) e_->padHit(lastPad_, 0.7f);
-      gFillStep = em.step;
-    }
-  } else {
-    gFillStep = -1;
-  }
-
   // names / musical state
-  int md = (int)m_.mode;
-  m_.program = programIdx_[md];
-  m_.programName = Engine::programName(md, programIdx_[md]);
-  m_.kit = programIdx_[1];
-  m_.kitName = Engine::programName(1, programIdx_[1]);
   m_.bpm = bpm_;
   m_.scaleName = Engine::scaleName(scaleIdx_);
   m_.keyName = Engine::noteName(key_);
@@ -603,23 +687,30 @@ void App::update(uint32_t nowMs) {
   m_.holdOn = gHold;
   m_.fxName = Engine::fxName(gFxType);
   m_.tiltOn = tiltOn_;
+  m_.kit = programIdx_[1];
+  m_.kitName = Engine::programName(1, programIdx_[1]);
 
-  // ring buttons
-  if (m_.mode == Mode::PADS) {
-    static const char* const l[4] = {"PLAY", "REC", "CLEAR", "FILL"};
-    for (int i = 0; i < 4; ++i) m_.ringLabel[i] = l[i];
-    m_.ringActive[0] = gSeqPlay;
-    m_.ringActive[1] = gSeqRec;
-    m_.ringActive[2] = false;
-    m_.ringActive[3] = gFill;
-  } else {
-    static const char* const l[4] = {"LOOP", "ARP", "HOLD", "CLEAR"};
-    for (int i = 0; i < 4; ++i) m_.ringLabel[i] = l[i];
-    m_.ringActive[0] = em.loopRec;
-    m_.ringActive[1] = gArp;
-    m_.ringActive[2] = gHold;
-    m_.ringActive[3] = false;
+  // GRID view (also read by touch handling): states, record phase, delayed save of clip changes
+  e_->gridView(gv_);
+  for (int t = 0; t < kGridRows; ++t)
+    for (int c = 0; c < kGridCols; ++c) { m_.cellState[t][c] = gv_.state[t][c]; m_.cellKind[t][c] = gv_.kind[t][c]; }
+  m_.gridScene = gv_.scene;
+  m_.gridRecTrack = gv_.recTrack; m_.gridRecScene = gv_.recScene; m_.gridRecPhase = gv_.recPhase;
+  m_.gridRecArm = recArm_; m_.gridClearArm = clearArm_; m_.gridAuto = gridAuto_;
+  m_.barPos = gv_.barPos;
+  if (gv_.recPhase != 0) { lastRecT_ = gv_.recTrack; lastRecS_ = gv_.recScene; }
+  if (lastRecPhase_ != 0 && gv_.recPhase == 0) {
+    if (lastRecT_ >= 0 && gv_.kind[lastRecT_][lastRecS_] == GK_GESTURE) { toast("CLIP SAVED"); gridSavePending_ = true; gridSaveMs_ = nowMs_; }
+    else toast("REC CANCEL");
+    if (m_.mode == Mode::GRID) e_->touch(false, 0.5f, 0.5f);
   }
+  lastRecPhase_ = gv_.recPhase;
+  if (gridSavePending_ && nowMs_ - gridSaveMs_ > 300) { gridSavePending_ = false; saveGrid(); }
+
+  // per-mode part (program names, ring button state, play-mode views)
+  const ModeDesc& md = desc(m_.mode);
+  for (int i = 0; i < 4; ++i) { m_.ringLabel[i] = md.labels[i]; m_.ringActive[i] = false; }
+  (this->*md.update)(em);
 
   // trail ages
   for (int i = 0; i < kTrailLen; ++i) {
@@ -630,6 +721,273 @@ void App::update(uint32_t nowMs) {
 
   // expire toast
   if (m_.toast && m_.toast[0] && nowMs - m_.toastMs > 900) m_.toast = "";
+}
+
+// ================================================================ per-mode update / handlers
+void App::updXY(const EngineMeters& em) {
+  int md = m_.mode == Mode::SAMPLE ? 2 : 0;
+  m_.program = programIdx_[md];
+  m_.programName = Engine::programName(md, programIdx_[md]);
+  m_.ringActive[0] = em.loopRec;
+  m_.ringActive[1] = gArp;
+  m_.ringActive[2] = gHold;
+}
+
+void App::updPads(const EngineMeters& em) {
+  m_.program = programIdx_[1];
+  m_.programName = Engine::programName(1, programIdx_[1]);
+  m_.ringActive[0] = gSeqPlay;
+  m_.ringActive[1] = gSeqRec;
+  m_.ringActive[3] = gFill;
+  // FILL: note-repeat the held pad on every 16th
+  if (gFill && touchWasDown_ && lastPad_ >= 0 && touchStartRing_ < 0 && !fxHeld_) {
+    if (em.step != gFillStep) {
+      if (gFillStep >= 0) e_->padHit(lastPad_, 0.7f);
+      gFillStep = em.step;
+    }
+  } else {
+    gFillStep = -1;
+  }
+}
+
+// ---------------------------------------------------------------- PIANO
+// 2 rows of 7 white keys (+ black keys). Touch = one finger (the panel is single-touch), so the
+// CHORD button turns one key into a triad / 7th built from the current scale. Sliding the finger
+// to another key plays it (glissando). Octave via the bezel, timbre via the yellow key.
+void App::pianoStop() {
+  for (int i = 0; i < pianoNoteCount_; ++i) e_->keyOff(pianoNotes_[i]);
+  pianoNoteCount_ = 0;
+  pianoSemi_ = -1;
+  for (bool& h : keyHeld_) h = false;
+}
+void App::pianoPlay(int semi, float vel) {
+  pianoStop();
+  int base = 36 + 12 * pianoOct_;
+  int note = base + semi;
+  int cnt = kChordCount[chordMode_];
+  int out[4];
+  int n = Engine::chordNotes(scaleIdx_, note, key_, cnt, out);
+  for (int i = 0; i < n; ++i) {
+    int nn = out[i];
+    if (nn > 108) nn -= 12;
+    e_->keyOn(nn, i == 0 ? vel : vel * 0.85f, pianoTimbre_);
+    pianoNotes_[pianoNoteCount_++] = nn;
+    int sm = nn - base;
+    if (sm >= 0 && sm < kPianoKeys) { keyHitMs_[sm] = nowMs_ ? nowMs_ : 1; keyHeld_[sm] = true; }
+  }
+  pianoSemi_ = semi;
+  m_.note = note;
+}
+void App::touchPiano(const TouchEv& t) {
+  if (!t.down) { if (t.edgeUp) pianoStop(); return; }
+  int semi = layout::pianoKeyAt(t.px, t.py);
+  if (semi < 0) { pianoStop(); return; }
+  if (semi != pianoSemi_) {
+    int x, y, w, h;
+    layout::pianoKeyRect(semi, x, y, w, h);
+    float v = 0.55f + 0.45f * ((float)(t.py - y) / (float)h);
+    pianoPlay(semi, v < 0.4f ? 0.4f : (v > 1.f ? 1.f : v));
+    p_->vibrate(5, 80);
+  }
+}
+void App::ringPiano(int idx) {
+  switch (idx) {
+    case 0: if (pianoOct_ < 3) ++pianoOct_; toast("OCT UP"); break;
+    case 1: chordMode_ = (chordMode_ + 1) % 3; toast(kChordModeNames[chordMode_]); break;
+    case 2: pedal_ = !pedal_; e_->keysSustain(pedal_); toast(pedal_ ? "SUSTAIN" : "SUS OFF"); break;
+    case 3: if (pianoOct_ > 0) --pianoOct_; toast("OCT DOWN"); break;
+  }
+}
+void App::yellowPiano() {
+  pianoTimbre_ = (pianoTimbre_ + 1) % kNumPianoTimbres;
+  toast(kPianoNames[pianoTimbre_]);
+}
+void App::leavePiano() { pianoStop(); e_->keysAllOff(); if (pedal_) { pedal_ = false; e_->keysSustain(false); } }
+void App::updPiano(const EngineMeters&) {
+  m_.program = pianoTimbre_;
+  m_.programName = kPianoNames[pianoTimbre_];
+  m_.pianoBase = 36 + 12 * pianoOct_;
+  m_.chordModeName = kChordModeNames[chordMode_];
+  m_.sustainOn = pedal_;
+  m_.note = pianoSemi_ >= 0 ? m_.pianoBase + pianoSemi_ : -1;
+  uint16_t mask = Engine::scaleMask(scaleIdx_);
+  for (int i = 0; i < kPianoKeys; ++i) {
+    int rel = ((m_.pianoBase + i - key_) % 12 + 12) % 12;
+    m_.keyRole[i] = rel == 0 ? 2 : ((mask >> rel) & 1 ? 1 : 0);
+    uint32_t age = keyHitMs_[i] ? nowMs_ - keyHitMs_[i] : 100000u;
+    int lit = keyHeld_[i] ? 255 : (age < 450u ? (int)(255 - age * 255 / 450u) : 0);
+    m_.keyLit[i] = (uint8_t)lit;
+  }
+  m_.ringActive[1] = chordMode_ != 0;
+  m_.ringActive[2] = pedal_;
+}
+
+// ---------------------------------------------------------------- GUITAR
+// Standard tuning E A D G B E. 8 chord chips (diatonic to the key) set the left hand; dragging
+// across the strings strums (down / up by direction, one note per string crossed, the faster the
+// louder); touching a string and lifting plays that single note. The left 24% of the strings is the
+// mute strip (percussive "chk"), the PM ring button is the palm / bridge mute, MUTE damps everything.
+void App::rebuildChords() {
+  uint16_t mask = Engine::scaleMask(scaleIdx_);
+  bool minorKey = (mask & (1u << 3)) && !(mask & (1u << 4));
+  ChordSpec chips[kNumChordChips];
+  chordChips(minorKey, chips);
+  for (int i = 0; i < kNumChips; ++i) {
+    int root = (key_ + chips[i].rootOff) % 12;
+    snprintf(m_.chordLabel[i], sizeof m_.chordLabel[i], "%s%s", Engine::noteName(root),
+             chips[i].quality == CQ_MIN ? "-" : (chips[i].quality == CQ_DOM7 ? "7" : ""));
+    m_.chordQual[i] = chips[i].quality;
+    if (i == chordSel_) guitarShape(root, chips[i].quality, m_.chordFret);
+  }
+}
+void App::guitarPluck(int s, float vel, int delayMs, bool dead) {
+  if (s < 0 || s > 5) return;
+  if (nowMs_ - strPluckMs_[s] < 55 && strPluckMs_[s]) return;  // one touch never double-fires a string
+  int fret = m_.chordFret[s];
+  if (fret < 0) return;  // string not part of this chord
+  strPluckMs_[s] = nowMs_ ? nowMs_ : 1;
+  strHitMs_[s] = strPluckMs_[s];
+  e_->gtrPluck(s, kGtrOpen[s] + fret + gtrCapo_, vel, delayMs, (palmMute_ ? 1 : 0) | (dead ? 2 : 0));
+}
+void App::touchGuitar(const TouchEv& t) {
+  if (t.edgeDown) {
+    int chip = layout::guitarChordAt(t.px, t.py);
+    if (chip >= 0) {
+      chordSel_ = chip;
+      rebuildChords();
+      toast(m_.chordLabel[chip]);
+      p_->vibrate(8, 110);
+      gtrLastY_ = -1;
+      return;
+    }
+    int s = layout::guitarStringAt(t.px, t.py);
+    gtrLastY_ = (float)t.py;
+    if (s >= 0) {
+      guitarPluck(s, 0.8f, 0, layout::guitarMuteZone(t.px, s));
+      m_.strumDir = 0;
+      p_->vibrate(6, 90);
+    }
+    return;
+  }
+  if (!t.down || gtrLastY_ < 0) return;
+  float y = (float)t.py, y0 = gtrLastY_;
+  gtrLastY_ = y;
+  if (fabsf(y - y0) < 1.f) return;
+  bool down = y > y0;
+  m_.strumDir = down ? 1 : -1;
+  float vel = 0.5f + fminf(0.5f, fabsf(y - y0) / 70.f);
+  bool dead = layout::guitarMuteZone(t.px, 2);
+  int k = 0;
+  for (int i = 0; i < 6; ++i) {
+    int s = down ? i : 5 - i;
+    float ys = layout::guitarStringY(s);
+    bool crossed = down ? (y0 < ys && y >= ys) : (y0 > ys && y <= ys);
+    if (!crossed) continue;
+    guitarPluck(s, vel, k * kStrumMs[gtrSpeed_], dead);
+    ++k;
+  }
+  if (k) p_->vibrate(4, 70);
+}
+void App::ringGuitar(int idx) {
+  switch (idx) {
+    case 0: e_->gtrDamp(); toast("MUTE"); break;
+    case 1: palmMute_ = !palmMute_; toast(palmMute_ ? "PALM MUTE" : "PM OFF"); break;
+    case 2: gtrCapo_ = (gtrCapo_ + 1) % 6; { static char c[12]; snprintf(c, sizeof c, "CAPO %d", gtrCapo_); toast(c); } break;
+    case 3: gtrSpeed_ = (gtrSpeed_ + 1) % 3; toast(kSpeedNames[gtrSpeed_]); break;
+  }
+}
+void App::yellowGuitar() {
+  gtrTone_ = (gtrTone_ + 1) % 3;
+  e_->gtrSetTone(gtrTone_);
+  toast(kToneNames[gtrTone_]);
+}
+void App::leaveGuitar() { e_->gtrDamp(); }
+void App::updGuitar(const EngineMeters&) {
+  m_.program = gtrTone_;
+  m_.programName = kToneNames[gtrTone_];
+  m_.toneName = kToneNames[gtrTone_];
+  m_.chordSel = chordSel_;
+  m_.palmMute = palmMute_;
+  m_.capo = gtrCapo_;
+  rebuildChords();
+  for (int s = 0; s < 6; ++s) {
+    uint32_t age = strHitMs_[s] ? nowMs_ - strHitMs_[s] : 100000u;
+    m_.stringLit[s] = age < 700u ? (uint8_t)(255 - age * 255 / 700u) : 0;
+  }
+  m_.ringActive[1] = palmMute_;
+  m_.ringActive[2] = gtrCapo_ > 0;
+}
+
+// ---------------------------------------------------------------- GRID
+// 5 tracks (rows) x 4 scenes (columns). A tap queues the cell for the next bar; a column head
+// launches the whole scene; the same row's other cells stop. REC arms a free cell: the face turns
+// into the XY pad for one bar and the gesture is stored (own NVS key "grid").
+void App::saveGrid() {
+  static uint8_t buf[kGridMaxSave];
+  int n = e_->gridSave(buf, (int)sizeof buf);
+  if (n > 0) p_->saveBlob("grid", buf, n);
+}
+void App::loadGrid() {
+  static uint8_t buf[kGridMaxSave];
+  int n = p_->loadBlob("grid", buf, (int)sizeof buf);
+  if (n >= 8) e_->gridLoad(buf, n);
+}
+void App::touchGrid(const TouchEv& t) {
+  if (gv_.recPhase != 0) { touchXY(t); return; }  // recording: the face is the XY pad
+  if (!t.edgeDown) return;
+  int sc = layout::gridSceneAt(t.px, t.py);
+  if (sc >= 0) {
+    e_->gridScene(sc);
+    static char b[12];
+    snprintf(b, sizeof b, "SCENE %c", 'A' + sc);
+    toast(b);
+    p_->vibrate(10, 140);
+    return;
+  }
+  int tr, s;
+  if (!layout::gridCellAt(t.px, t.py, tr, s)) return;
+  bool empty = gv_.kind[tr][s] == GK_NONE;
+  if (clearArm_) {
+    clearArm_ = false;
+    if (!empty) { e_->gridClear(tr, s); toast("CLEARED"); gridSavePending_ = true; gridSaveMs_ = nowMs_; }
+    return;
+  }
+  if (recArm_) {
+    if (!empty) { toast("NOT EMPTY"); return; }
+    if (gv_.freeSlots <= 0) { toast("CLIPS FULL"); recArm_ = false; return; }
+    recArm_ = false;
+    e_->gridRecord(tr, s);
+    e_->touch(false, 0.5f, 0.5f);
+    toast("REC NEXT BAR");
+    p_->vibrate(20, 180);
+    return;
+  }
+  if (empty) { toast("EMPTY"); return; }
+  e_->gridToggle(tr, s);
+  p_->vibrate(8, 120);
+}
+void App::ringGrid(int idx) {
+  if (gv_.recPhase != 0) { e_->gridCancelRecord(); e_->touch(false, 0.5f, 0.5f); toast("REC CANCEL"); return; }
+  switch (idx) {
+    case 0: recArm_ = !recArm_; clearArm_ = false; toast(recArm_ ? "PICK EMPTY" : "REC OFF"); break;
+    case 1: e_->gridStopAll(); recArm_ = clearArm_ = false; toast("ALL STOP"); break;
+    case 2: clearArm_ = !clearArm_; recArm_ = false; toast(clearArm_ ? "PICK A CLIP" : "CLEAR OFF"); break;
+    case 3: gridAuto_ = !gridAuto_; e_->gridAuto(gridAuto_); toast(gridAuto_ ? "AUTO ON" : "AUTO OFF"); break;
+  }
+}
+void App::leaveGrid() {
+  if (gv_.recPhase != 0) e_->gridCancelRecord();
+  e_->touch(false, 0.5f, 0.5f);
+  recArm_ = clearArm_ = false;
+}
+void App::updGrid(const EngineMeters&) {
+  m_.program = programIdx_[0];
+  m_.programName = Engine::programName(0, programIdx_[0]);
+  m_.ringActive[0] = recArm_ || gv_.recPhase != 0;
+  m_.ringActive[1] = gv_.anyPlaying;
+  m_.ringActive[2] = clearArm_;
+  m_.ringActive[3] = gridAuto_;
+  if (gv_.recPhase != 0) { m_.ringLabel[0] = "CANCEL"; }
 }
 
 }  // namespace cw

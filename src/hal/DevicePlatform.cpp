@@ -68,6 +68,22 @@ int DevicePlatform::loadSettings(void* data, int maxLen) {
   return (int)prefs_.getBytes(kNvsKey, data, n);
 }
 
+// GRID clips: own NVS key (the cfg blob stays small). Written only when the bytes changed.
+void DevicePlatform::saveBlob(const char* key, const void* data, int len) {
+  if (!prefsOk_ || !key || !data || len <= 0 || len > 4000) return;
+  static uint8_t old[4000];
+  size_t cur = prefs_.isKey(key) ? prefs_.getBytesLength(key) : 0;
+  if (cur == (size_t)len && prefs_.getBytes(key, old, (size_t)len) == (size_t)len && memcmp(old, data, (size_t)len) == 0) return;
+  prefs_.putBytes(key, data, (size_t)len);
+}
+
+int DevicePlatform::loadBlob(const char* key, void* data, int maxLen) {
+  if (!prefsOk_ || !key || !data || maxLen <= 0 || !prefs_.isKey(key)) return 0;
+  size_t n = prefs_.getBytesLength(key);
+  if (n == 0 || n > (size_t)maxLen) return 0;
+  return (int)prefs_.getBytes(key, data, n);
+}
+
 bool DevicePlatform::canReturnToLauncher() const {
 #ifdef CW_LAUNCHER
   return true;

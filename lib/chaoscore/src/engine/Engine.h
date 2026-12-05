@@ -26,6 +26,25 @@ struct EngineMeters {
   float playhead;    // sampler playhead 0..1 or -1
 };
 
+// ---- GRID (clip launcher) ----
+constexpr int kGridTracks = 5;  // rows: DRUMS, BASS, CHORD, MELODY, SAMPLE
+constexpr int kGridScenes = 4;  // columns: scenes A..D
+constexpr int kGridCells = kGridTracks * kGridScenes;
+enum GridCellState : uint8_t { GC_EMPTY = 0, GC_STOP, GC_PLAY, GC_QSTART, GC_QSTOP };
+enum GridClipKind : uint8_t { GK_NONE = 0, GK_NOTES = 1, GK_GESTURE = 2 };
+struct GridView {
+  uint8_t state[kGridTracks][kGridScenes];  // GridCellState
+  uint8_t kind[kGridTracks][kGridScenes];   // GridClipKind
+  int scene;        // last launched scene (-1 none)
+  int recTrack, recScene;  // cell being recorded, -1 none
+  int recPhase;     // 0 idle, 1 armed (waits for the next bar), 2 recording
+  int freeSlots;    // gesture clips that can still be recorded
+  bool autoOn;
+  bool anyPlaying;
+  float barPos;     // 0..1 position inside the bar
+};
+constexpr int kGridMaxSave = 8 + 4 * 411;  // worst case size of Engine::gridSave()
+
 class Engine {
  public:
   void init();
@@ -56,6 +75,35 @@ class Engine {
   void setSpace(float s);                 // 0..1 delay feedback/return (0.5 = classic sound)
   // Built-in synthesized sample used when nothing was recorded (owned by the engine).
   const int16_t* defaultSample(int& samples, int& sampleRate) const;
+
+  // ---- PIANO ----
+  void keyOn(int note, float velocity, int timbre);  // timbre 0 EPIANO 1 GRAND 2 ORGAN
+  void keyOff(int note);
+  void keysAllOff();
+  void keysSustain(bool on);
+  // ---- GUITAR ----
+  // Pluck one string (0 = low E .. 5 = high E) at MIDI note `midi`, `delayMs` from now.
+  // flags: 1 = palm (bridge) mute, 2 = dead / percussive mute.
+  void gtrPluck(int string, int midi, float velocity, int delayMs, int flags);
+  void gtrDamp();                 // finger on all strings
+  void gtrSetTone(int tone);      // 0 STEEL 1 NYLON 2 ELEC
+  // ---- GRID ----
+  void gridToggle(int track, int scene);  // queue start / stop at the next bar
+  void gridScene(int scene);              // launch a whole column at the next bar
+  void gridStopAll();
+  void gridRecord(int track, int scene);  // empty cell: record the next bar of live XY touch into it
+  void gridCancelRecord();
+  void gridClear(int track, int scene);
+  void gridReset();                       // the PARTY scenes
+  void gridAuto(bool on);                 // advance A->B->C->D every 4 bars
+  void gridView(GridView& out) const;
+  int gridSave(uint8_t* out, int maxLen) const;   // user clips + which PARTY cells were cleared
+  void gridLoad(const uint8_t* data, int len);     // false-safe: bad data = PARTY scenes
+  // Bytes of engine state: [0] whole Impl, [1] PIANO/GUITAR voices + string delay lines, [2] GRID clips + gesture slots
+  static void memoryReport(int out[3]);
+  static uint16_t scaleMask(int scale);            // 12-bit pitch-class mask of a scale (bit 0 = key)
+  // Chord on `note` built from the scale (count 3 = triad, 4 = seventh); returns notes written.
+  static int chordNotes(int scale, int note, int key, int count, int* out);
 
   // ---- audio (audio task) ----
   void render(int16_t* out, int n);

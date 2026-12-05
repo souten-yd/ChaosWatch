@@ -11,6 +11,9 @@ enum class Mode : uint8_t {
   KAOS = 0,    // XY touch synth: X = pitch on scale, Y = timbre
   PADS = 1,    // 16 drum pads + 16-step sequencer (live record)
   SAMPLE = 2,  // mic sampler: X = pitch, Y = grain / start position
+  PIANO = 3,   // 2 octaves of keys (EPIANO / GRAND / ORGAN), optional triad / 7th chord button
+  GUITAR = 4,  // 6 Karplus-Strong strings, strum by dragging across them, 8 chord chips
+  GRID = 5,    // clip launcher: 5 tracks x 4 scenes
   COUNT
 };
 
@@ -42,11 +45,14 @@ struct MenuItemView {
   const char* value;  // <= 8 chars, uppercase
 };
 
-constexpr int kMaxMenuItems = 16;
+constexpr int kMaxMenuItems = 20;
 constexpr int kNumPads = 16;
 constexpr int kNumSteps = 16;
 constexpr int kWaveOverview = 96;  // points in sample waveform overview
 constexpr int kTrailLen = 24;      // recent touch points (newest first)
+constexpr int kPianoKeys = 24;     // 2 octaves drawn on the face
+constexpr int kNumChips = 8;       // GUITAR chord chips
+constexpr int kGridRows = 5, kGridCols = 4;
 
 struct UiModel {
   // time
@@ -120,6 +126,33 @@ struct UiModel {
   // Labels/active state depend on mode (e.g. KAOS: LOOP / ARP / HOLD / CLEAR).
   const char* ringLabel[4] = {"", "", "", ""};
   bool ringActive[4] = {};
+
+  // ---- PIANO ----
+  int pianoBase = 48;                 // MIDI note of the lower row's C (the upper row is +12)
+  uint8_t keyLit[kPianoKeys] = {};    // 0..255 flash per key (index = semitone above pianoBase)
+  uint8_t keyRole[kPianoKeys] = {};   // 0 out of scale, 1 in scale, 2 key root
+  const char* chordModeName = "OFF";  // OFF / TRIAD / 7TH
+  bool sustainOn = false;
+
+  // ---- GUITAR ----
+  int chordSel = 0;
+  char chordLabel[kNumChips][5] = {};  // "D", "G", "B-" (minor), "A7"
+  uint8_t chordQual[kNumChips] = {};   // 0 major, 1 minor, 2 dominant 7
+  int8_t chordFret[6] = {};            // fingering of the selected chord, -1 = not played
+  uint8_t stringLit[6] = {};           // pluck flash per string (0 = low E)
+  int8_t strumDir = 0;                 // last stroke: +1 down, -1 up
+  bool palmMute = false;
+  int capo = 0;
+  const char* toneName = "STEEL";
+
+  // ---- GRID ----
+  uint8_t cellState[kGridRows][kGridCols] = {};  // 0 empty 1 stop 2 play 3 queued start 4 queued stop
+  uint8_t cellKind[kGridRows][kGridCols] = {};   // 0 none 1 notes 2 recorded gesture
+  int gridScene = -1;                            // last launched scene
+  int gridRecTrack = -1, gridRecScene = -1;
+  int gridRecPhase = 0;                          // 0 idle, 1 waits for the bar, 2 recording
+  bool gridRecArm = false, gridClearArm = false, gridAuto = false;
+  float barPos = 0;                              // 0..1 inside the bar
 
   // overlays
   Overlay overlay = Overlay::NONE;

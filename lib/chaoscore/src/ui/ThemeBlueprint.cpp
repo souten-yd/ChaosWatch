@@ -537,6 +537,8 @@ void toast(const Frame& f) {
 
 }  // namespace
 
+static const PlayPal kPlayPal = {BG, GRID, GRID2, DIM, WHT, YEL, hex(0xCFE6FA), hex(0x06182E), {CYN, YEL, RED, hex(0x9AF0C0), hex(0xE8A0FF)}, true};
+
 void renderBlueprint(const Frame& f) {
   const UiModel& m = f.m;
   paper(f);
@@ -546,6 +548,9 @@ void renderBlueprint(const Frame& f) {
   } else if (m.overlay == Overlay::MENU) {
     menu(f);
     bezel(f, true);
+  } else if (isPlayMode(m.mode)) {
+    renderPlay(f, kPlayPal);
+    bezel(f, false);
   } else {
     if (m.mode == Mode::PADS) {
       pads(f);

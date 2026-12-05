@@ -222,6 +222,9 @@ const char* modeName(Mode m) {
     case Mode::KAOS: return "KAOS";
     case Mode::PADS: return "PADS";
     case Mode::SAMPLE: return "SAMPLE";
+    case Mode::PIANO: return "PIANO";
+    case Mode::GUITAR: return "GUITAR";
+    case Mode::GRID: return "GRID";
     default: return "";
   }
 }
