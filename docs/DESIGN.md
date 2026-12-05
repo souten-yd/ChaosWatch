@@ -92,3 +92,27 @@ characters are reproduced.
 - `engine/DefaultSample.*` synthesizes the 4 s default sample at boot (no flash data). `Engine::defaultSample()` exposes it for the waveform overview.
 - Destructive menu items use a two-tap confirmation (`App::menuAction`, 3 s). `Platform::canReturnToLauncher/returnToLauncher` back the LAUNCHER row.
 
+
+## Play modes (PIANO / GUITAR / GRID)
+
+Table driven: `App.cpp` `kModes[]` has one row per mode (name, engine performer mode, bezel labels, handlers for
+touch / bezel / yellow tap / leave / per-frame update). The blue key walks the rows whose bit is set in `modeMask_`
+(KAOS, PADS, SAMPLE are always on). The three new modes run on engine mode 0 and never touch the KAOS performer,
+except GRID recording, which uses it as the XY instrument (yellow tap in GRID = KAOS program).
+
+* Screens: `ui/PlayViews.cpp` draws all three for the five themes; a theme only supplies a `PlayPal` and its own bezel.
+  Hit-tests are in `UiLayout.cpp` (`pianoKeyAt`, `guitarChordAt`, `guitarStringAt`, `gridCellAt`, `gridSceneAt`) and use the
+  same constants as the drawing. Everything inside r < 205 px; corners checked against the round face.
+* PIANO: `KeyVoice` x10 (shared pool, oldest-released stealing). E.PIANO = ratio-1 FM + decaying index + a 14x tine partial,
+  GRAND = 6 slightly inharmonic partials with per-partial decay + hammer noise, ORGAN = 6 drawbars + key click + rotary tremolo.
+  STAB (saw x3) and BELL (FM) are the GRID chord / melody timbres. Chord button: `Engine::chordNotes` (scale degrees +2/+4/+6).
+* GUITAR: 6 `GtrString` (512-float delay lines, internal RAM). Loop = 2-point average + first-order all-pass for the fractional
+  delay, loop gain from the wanted -60 dB time (STEEL 2.6 s, NYLON 1.7 s, ELEC 3.6 s, palm mute 0.28 s, dead mute 0.05 s).
+  Chord shapes: `engine/Chords.h` (open voicings + movable E / A shapes). A stroke triggers every string the finger crosses
+  between two touch samples, staggered by the SPEED setting.
+* GRID: 5 x 4 `Clip`s. A clip is either note events over one bar (scale degrees, so they follow key / scale; DRUMS and SAMPLE use
+  pad / slice numbers) or a recorded gesture (`x[192] y[192] down[24]` = the same data as a loop layer, 4 slots, played by its own
+  `Performer`). All state changes are quantized to the bar line (`gridBoundary`). Recording uses the live performer for exactly
+  one bar and the clip starts on the following bar. While any cell plays, the KAOS loop layers are paused.
+* Persistence: `Settings3` (V2 + 12 bytes) in the `cfg` key; `Platform::saveBlob/loadBlob("grid")` for the clips
+  (`'CWG'`, version, 20-bit mask of PARTY cells that were cleared, then the recorded clips, 411 bytes each, max 1652 bytes).

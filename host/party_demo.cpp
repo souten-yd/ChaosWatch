@@ -9,6 +9,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,14 @@ struct Plat : Platform {
     if (saved.empty() || (int)saved.size() > n) return 0;
     memcpy(d, saved.data(), saved.size());
     return (int)saved.size();
+  }
+  std::map<std::string, std::vector<uint8_t>> blobs;
+  void saveBlob(const char* k, const void* d, int n) override { blobs[k].assign((const uint8_t*)d, (const uint8_t*)d + n); }
+  int loadBlob(const char* k, void* d, int n) override {
+    auto it = blobs.find(k);
+    if (it == blobs.end() || (int)it->second.size() > n) return 0;
+    memcpy(d, it->second.data(), it->second.size());
+    return (int)it->second.size();
   }
   bool canReturnToLauncher() const override { return launcher; }
   void returnToLauncher() override { back = true; }
@@ -143,8 +152,8 @@ int main(int argc, char** argv) {
     }
 
     // ---- menu: confirmation, preset, clears ----
-    r.app.onKey(Key::B, true); r.app.onKey(Key::B, false); r.run(0.1f);
-    r.app.onKey(Key::B, true); r.app.onKey(Key::B, false); r.run(0.1f);  // back to KAOS
+    for (int i = 0; i < 5; ++i) { r.app.onKey(Key::B, true); r.app.onKey(Key::B, false); r.run(0.1f); }  // SAMPLE, PIANO, GUITAR, GRID, KAOS
+    CHECK(r.app.model().mode == Mode::KAOS);
     r.chord();
     CHECK(r.app.model().overlay == Overlay::MENU);
     CHECK(r.rowOf("PRESET") >= 0 && r.rowOf("DEL SMPL") >= 0 && r.rowOf("DEL LOOP") >= 0 && r.rowOf("RESET") >= 0);
@@ -227,7 +236,7 @@ int main(int argc, char** argv) {
     r.init();
     r.chord();
     CHECK(r.rowOf("LAUNCHER") < 0);
-    CHECK(r.app.model().menuCount == 13);
+    CHECK(r.app.model().menuCount == 17);
   }
 
   printf(g_fail ? "party_demo: %d FAILED\n" : "party_demo: all passed\n", g_fail);

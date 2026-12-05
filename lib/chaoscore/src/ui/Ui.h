@@ -32,6 +32,29 @@ constexpr int kMenuRows = 5, kMenuRowH = 56;
 int ringButtonAt(int px, int py);
 // PADS mode: pad index 0..15 under pixel, -1 none.
 int padAt(int px, int py);
+// ---- PIANO: 2 rows of 7 white keys (row 0 = lower octave at the bottom, row 1 = upper octave) ----
+constexpr int kPianoX0 = 86, kPianoWW = 42, kPianoWH = 106, kPianoBW = 26, kPianoBH = 64;
+constexpr int kPianoRowY[2] = {214, 100};
+// semitone (0..23) above the base C under the pixel, -1 none
+int pianoKeyAt(int px, int py);
+// key rectangle: semitone 0..23 -> x,y,w,h
+void pianoKeyRect(int semi, int& x, int& y, int& w, int& h);
+inline bool pianoIsBlack(int semi) { int s = semi % 12; return s == 1 || s == 3 || s == 6 || s == 8 || s == 10; }
+
+// ---- GUITAR ----
+constexpr int kStringY0 = 172, kStringDY = 42;
+int guitarChordAt(int px, int py);           // chord chip 0..7 or -1
+void guitarChipRect(int i, int& x, int& y, int& w, int& h);
+float guitarStringY(int s);                  // centre y of string s (0 = low E, top)
+float guitarStringHalf(int s);               // half length in px (the strings are cut by the round face)
+int guitarStringAt(int px, int py);          // string within 20 px of the touch or -1
+bool guitarMuteZone(int px, int s);          // left 24% of a string: strumming there = dead mute
+// ---- GRID ----
+constexpr int kGridX0 = 107, kGridY0 = 110, kGridCW = 60, kGridCH = 44, kGridDX = 64, kGridDY = 48;
+constexpr int kGridSceneY = 78, kGridSceneH = 26;
+bool gridCellAt(int px, int py, int& track, int& scene);  // a clip cell
+int gridSceneAt(int px, int py);                         // scene button or -1
+
 // MENU overlay: item index under pixel, -1 none (tapping outside closes the menu).
 int menuItemAt(int px, int py, const UiModel& m);
 // True if (px,py) is inside the XY performance area (circle r < kRingInner).

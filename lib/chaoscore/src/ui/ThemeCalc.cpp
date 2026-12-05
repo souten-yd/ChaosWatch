@@ -406,6 +406,8 @@ void toast(const Frame& f) {
 
 }  // namespace
 
+static const PlayPal kPlayPal = {BODY, WIN, KEY_LS, INK2, INK, LED_ON, PAPER, KEY_DS, {ORG, hex(0x7A55C8), hex(0x1E8F78), hex(0xC8364C), hex(0xC99A10)}, true};
+
 void renderCalc(const Frame& f) {
   Gfx& g = f.g; const UiModel& m = f.m;
   g.fillScreen(BODY);
@@ -415,6 +417,9 @@ void renderCalc(const Frame& f) {
   } else if (m.overlay == Overlay::MENU) {
     menu(f);
     bezel(f, true);
+  } else if (isPlayMode(m.mode)) {
+    renderPlay(f, kPlayPal);
+    bezel(f, false);
   } else {
     if (m.mode == Mode::PADS) {
       pads(f);

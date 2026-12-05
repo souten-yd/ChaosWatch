@@ -1,13 +1,16 @@
 // ChaosWatch - application controller: maps keys/touch/IMU to engine commands
 // and builds the UiModel each frame. Runs on the UI task.
+//
+// Modes are table driven (App.cpp kModes[]): every mode has a name, the engine performer mode it
+// runs on, its four bezel labels and handlers for touch, bezel buttons, yellow tap, entering /
+// leaving and the per-frame model update. Adding a mode = one enum value + one table row.
 #pragma once
 #include <stdint.h>
 #include "app/UiModel.h"
 #include "app/Platform.h"
+#include "engine/Engine.h"
 
 namespace cw {
-
-class Engine;
 
 enum class Key : uint8_t { A = 0, B = 1, PWR = 2 };  // A = yellow, B = blue
 enum class KeyEvent : uint8_t { DOWN, UP, TAP, HOLD_START, HOLD_END };
@@ -34,7 +37,40 @@ class App {
   void update(uint32_t nowMs);
   const UiModel& model() const { return m_; }
 
+  struct TouchEv { bool down, edgeDown, edgeUp; int px, py; float tx, ty; };
+  struct ModeDesc {
+    const char* name;
+    int engineMode;           // engine performer mode (0 KAOS, 1 PADS, 2 SAMPLE)
+    const char* labels[4];    // bezel labels
+    void (App::*touch)(const TouchEv&);
+    void (App::*ringBtn)(int idx);
+    void (App::*yellow)();    // yellow tap
+    void (App::*enter)();
+    void (App::*leave)();
+    void (App::*update)(const EngineMeters&);
+  };
+
+ // per-mode handlers: public only so the mode table in App.cpp can point at them
+  void touchXY(const TouchEv&);   void ringXY(int);   void yellowXY();   void updXY(const EngineMeters&);
+  void touchPads(const TouchEv&); void ringPads(int); void yellowPads(); void updPads(const EngineMeters&);
+  void touchPiano(const TouchEv&); void ringPiano(int); void yellowPiano(); void leavePiano(); void updPiano(const EngineMeters&);
+  void touchGuitar(const TouchEv&); void ringGuitar(int); void yellowGuitar(); void leaveGuitar(); void updGuitar(const EngineMeters&);
+  void touchGrid(const TouchEv&); void ringGrid(int); void updGrid(const EngineMeters&); void leaveGrid();
+
  private:
+  // mode machinery
+  const ModeDesc& desc(Mode md) const;
+  bool modeEnabled(int md) const;
+  void setMode(Mode md);
+  void nextMode();
+  // piano / guitar / grid helpers
+  void pianoPlay(int semi, float vel);
+  void pianoStop();
+  void guitarPluck(int s, float vel, int delayMs, bool dead);
+  void rebuildChords();
+  void saveGrid();
+  void loadGrid();
+
   void keyTap(Key k);
   void keyHoldStart(Key k);
   void keyHoldEnd(Key k);
@@ -79,6 +115,24 @@ class App {
   int menuItems_[kMaxMenuItems];  // menu row -> item id (LAUNCHER row only exists on the launcher)
   char menuVals_[kMaxMenuItems][12];
   uint32_t nowMs_ = 0;
+
+  // play modes
+  uint16_t modeMask_ = 0x3F;  // bit per Mode: which modes the blue key cycles through
+  int pianoTimbre_ = 0, pianoOct_ = 1, chordMode_ = 0;
+  bool pedal_ = false;
+  int pianoSemi_ = -1, pianoNotes_[4] = {}, pianoNoteCount_ = 0;
+  uint32_t keyHitMs_[kPianoKeys] = {};
+  bool keyHeld_[kPianoKeys] = {};
+  int gtrTone_ = 0, gtrCapo_ = 0, gtrSpeed_ = 1, chordSel_ = 0;
+  bool palmMute_ = false;
+  float gtrLastY_ = 0;
+  uint32_t strHitMs_[6] = {}, strPluckMs_[6] = {};
+  bool gridAuto_ = false, recArm_ = false, clearArm_ = false;
+  int lastRecPhase_ = 0;
+  int lastRecT_ = -1, lastRecS_ = -1;
+  bool gridSavePending_ = false;
+  uint32_t gridSaveMs_ = 0;
+  GridView gv_ = {};
 };
 
 }  // namespace cw
