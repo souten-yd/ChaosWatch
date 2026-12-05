@@ -55,6 +55,9 @@ void setup() {
   cfg.internal_spk = true;
   cfg.pmic_button = true;  // BtnPWR via M5PM1
   M5.begin(cfg);
+  // 電源の横の緑のライトを消す（利用者 2026-12-05「ChaosWatch 電源横のライト消して」）。M5Unified は StopWatch の起動で
+  // M5PM1 の LED_EN を入れる。ControlDeck コンパニオンと同じ消し方
+  M5.Power.M5pm1.setLedEnLevel(false);
 
   Serial.println();
   Serial.println("ChaosWatch CW-01");
