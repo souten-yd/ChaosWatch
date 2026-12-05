@@ -35,8 +35,12 @@ bool DisplayHal::begin() {
   // command buffer of the retained-mode frame (PSRAM, 36 B per drawing call)
   constexpr int kCmds = 4096;
   cmdMem_ = heap_caps_malloc((size_t)kCmds * cw::TileGfx::kCmdBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-  if (cmdMem_) tile_.setCommandBuffer(cmdMem_, kCmds);
-  else Serial.println("[disp] command buffer alloc FAILED: every frame is drawn in full");
+#ifndef CW_RETAINED
+#define CW_RETAINED 1
+#endif
+  if (!CW_RETAINED) { heap_caps_free(cmdMem_); cmdMem_ = nullptr; Serial.println("[disp] retained mode OFF (build switch CW_RETAINED=0): every frame is drawn in full"); }
+  else if (cmdMem_) tile_.setCommandBuffer(cmdMem_, kCmds);
+  else if (CW_RETAINED) Serial.println("[disp] command buffer alloc FAILED: every frame is drawn in full");
   Serial.printf("[disp] panel %dx%d, canvas %dx%d at (%d,%d)\n", (int)M5.Display.width(),
                 (int)M5.Display.height(), kCanvasW, kCanvasH, ox_, oy_);
   return true;

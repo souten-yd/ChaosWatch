@@ -998,7 +998,14 @@ struct Engine::Impl {
     setGtrTone(0);
     buildPartyGrid();
     // the FX history is written EVERY sample: keep it in internal RAM (a PSRAM write can stall for ms while the display push owns the bus)
+#ifndef CW_HIST_INTERNAL
+#define CW_HIST_INTERNAL 1
+#endif
+#if CW_HIST_INTERNAL
     hist = (int16_t*)allocFast(kHist * sizeof(int16_t));
+#else
+    hist = (int16_t*)calloc(kHist, sizeof(int16_t));  // PSRAM (64 KB of internal RAM saved)
+#endif
     delayBuf = (int16_t*)allocFast(kDelayLen * sizeof(int16_t));
     fxDelay = (int16_t*)calloc(kFxDelayLen, sizeof(int16_t));
     stut = (int16_t*)calloc(kStut, sizeof(int16_t));

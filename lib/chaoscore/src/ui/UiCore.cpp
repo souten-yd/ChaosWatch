@@ -72,13 +72,21 @@ void disc(Gfx& g, float x, float y, float r, Col c) {
 }
 void circ(Gfx& g, float x, float y, float r, Col c) { if (r >= 1) g.drawCircle(R(x), R(y), R(r), c); }
 
+#ifndef CW_ARC_COARSE
+#define CW_ARC_COARSE 0
+#endif
+#if CW_ARC_COARSE
+constexpr float kArcChord = 21.f, kArcLineChord = 10.5f;  // 1.5x fewer triangles (device bisect build)
+#else
+constexpr float kArcChord = 14.f, kArcLineChord = 7.f;
+#endif
 // Arc band from triangles. ~14 px chord per step (and never more than 12 deg)
 // keeps the polygon error below ~0.4 px for every radius used by the UI.
 void arcFill(Gfx& g, float cx, float cy, float r0, float r1, float a0, float a1, Col c) {
   if (r0 > r1) { float t = r0; r0 = r1; r1 = t; }
   float span = a1 - a0;
   if (span <= 0 || r1 < 0.5f) return;
-  int n = (int)ceilf(span * kD2R * r1 / 14.f);
+  int n = (int)ceilf(span * kD2R * r1 / kArcChord);
   int nMin = (int)ceilf(span / 12.f);
   if (n < nMin) n = nMin;
   if (n < 1) n = 1;
@@ -102,7 +110,7 @@ void arcLine(Gfx& g, float cx, float cy, float r, float a0, float a1, Col c, flo
   if (w >= 1.6f) { arcFill(g, cx, cy, r - w * 0.5f, r + w * 0.5f, a0, a1, c); return; }
   float span = a1 - a0;
   if (span <= 0) return;
-  int n = (int)ceilf(span * kD2R * r / 7.f);
+  int n = (int)ceilf(span * kD2R * r / kArcLineChord);
   if (n < 1) n = 1;
   if (n > 120) n = 120;
   float da = span / n;
