@@ -35,11 +35,15 @@ struct HostPlatform : Platform {
   void beginMicRecording(float maxSeconds) override { rec = true; recT = 0; recMax = maxSeconds; buf.clear(); }
   void endMicRecording() override { if (rec) finish(); }
   void vibrate(int ms, uint8_t) override { vib = ms; }
+  bool launcher = false;
+  bool canReturnToLauncher() const override { return launcher; }
+  void returnToLauncher() override { wentBack = true; }
+  bool wentBack = false;
   void saveSettings(const void* d, int n) override { settings.assign((const uint8_t*)d, (const uint8_t*)d + n); }
   int loadSettings(void* d, int n) override {
-    if ((int)settings.size() != n) return 0;
-    memcpy(d, settings.data(), n);
-    return n;
+    if (settings.empty() || (int)settings.size() > n) return 0;
+    memcpy(d, settings.data(), settings.size());
+    return (int)settings.size();
   }
   // Synthesize "someone beatboxing and singing into the mic" at 24 kHz.
   void step(float dt) {

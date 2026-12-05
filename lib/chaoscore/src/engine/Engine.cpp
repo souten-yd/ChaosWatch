@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "engine/DefaultSample.h"
 #include "engine/Dsp.h"
 #include "engine/Programs.h"
 
@@ -633,7 +634,7 @@ struct Layer {
 
 enum CmdType : uint8_t {
   C_MODE, C_PROG, C_TOUCH, C_PAD, C_SCALE, C_BPM, C_ARP, C_HOLD, C_FX, C_FXTYPE, C_TILT, C_TILTON,
-  C_SEQPLAY, C_SEQREC, C_SEQCLEAR, C_LOOP, C_SAMPLE, C_VOL
+  C_SEQPLAY, C_SEQREC, C_SEQCLEAR, C_LOOP, C_SAMPLE, C_VOL, C_SEED, C_SPACE
 };
 struct Cmd {
   uint8_t type;
@@ -664,6 +665,7 @@ struct Engine::Impl {
   int scale = 0, key = 0, octaves = 2;
   float bpm = 120;
   float vol = 0.8f;
+  float space = 0.5f;  // 0..1 tempo-delay feedback/return amount (0.5 = original behaviour)
 
   Performer live;
   Layer layers[kNumLayers];
@@ -735,27 +737,62 @@ struct Engine::Impl {
   }
 
   void makeDefaultSample() {
-    // 2 s @ 16 kHz: a chime chord, then a tiny synthesized beat, so SAMPLE
-    // mode and the MIC kit are fun before the user records anything.
-    const int sr = 16000;
-    defLen = sr * 2;
-    defSample = (int16_t*)calloc(defLen, sizeof(int16_t));
-    Rng r;
-    for (int i = 0; i < defLen; ++i) {
-      float t = (float)i / sr;
-      float s = 0;
-      if (t < 1.f) {
-        float e = expf(-t * 3.f);
-        s = (sinf(kTwoPi * 261.63f * t + 1.2f * e * sinf(kTwoPi * 915.7f * t)) +
-             0.6f * sinf(kTwoPi * 329.63f * t) + 0.5f * sinf(kTwoPi * 392.f * t)) * 0.35f * e;
-      } else {
-        float tb = fmodf(t - 1.f, 0.25f);
-        int hit = (int)((t - 1.f) / 0.25f);
-        if (hit % 2 == 0) s = sinf(kTwoPi * (50.f + 150.f * expf(-tb * 40.f)) * tb) * expf(-tb * 12.f);
-        else s = r.bi() * expf(-tb * 25.f) * 0.6f;
-        if (hit == 3) s += sinf(kTwoPi * 190.f * tb) * expf(-tb * 30.f) * 0.5f;
+    // 4 s @ 16 kHz "party kit" (vocal chops, chord stabs, brass hits, FX), synthesized
+    // here at boot so SAMPLE mode and the MIC kit are fun before anything is recorded.
+    defLen = kDefaultSampleLen;
+#if defined(ESP_PLATFORM)
+    defSample = (int16_t*)heap_caps_calloc(defLen, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!defSample)
+#endif
+      defSample = (int16_t*)calloc(defLen, sizeof(int16_t));
+    if (!defSample) { defLen = 0; return; }
+    generateDefaultSample(defSample);
+  }
+
+  // Load the PARTY loop: layer 0 = house drums (DRUMKAOS gesture), layer 1 = bass riff.
+  // Replaces every existing layer. Uses the current scale / key, so call after setScale.
+  int progByOsc(int osc) const {
+    for (int i = 0; i < kNumSynthProgs; ++i) if (kSynthProgs[i].osc == osc) return i;
+    return 0;
+  }
+  void seedParty() {
+    recLayer = -1;
+    for (auto& l : layers) { l.used = false; l.perf.v.noteOff(); l.perf.down = false; l.perf.latched = false; }
+    loopPlay = true;
+    // layer 0: four-on-the-floor. DRUMKAOS picks the groove from X: x=0.19 -> pattern 1
+    // (kick on every beat, snare on 2 and 4, off-beat hats), last beat x=0.30 -> pattern 2 (open-hat lift).
+    {
+      Layer& L = layers[0];
+      configurePerformer(L.perf, 0, progByOsc(O_DRUMS));
+      L.perf.arp = false; L.perf.hold = false;
+      memset(L.down, 0xFF, sizeof(L.down));
+      for (int t = 0; t < kTicksPerBar; ++t) {
+        L.x[t] = (uint8_t)((t < 12 * 12 ? 0.19f : 0.30f) * 255.f);
+        L.y[t] = 255;
       }
-      defSample[i] = (int16_t)(clampf(s, -1.f, 1.f) * 30000.f);
+      L.used = true;
+    }
+    // layer 1: bouncing off-beat bass riff on SQRBASS (scale degrees, so it stays in key)
+    {
+      static const struct { int step, deg; } riff[] = {{0, 0}, {2, 7}, {3, 0}, {5, 4}, {6, 0}, {8, 3}, {10, 10}, {11, 3}, {12, 4}, {14, 7}};
+      Layer& L = layers[1];
+      configurePerformer(L.perf, 0, progByOsc(O_SQR));
+      L.perf.arp = false; L.perf.hold = false;
+      memset(L.down, 0, sizeof(L.down));
+      memset(L.x, 0, sizeof(L.x));
+      memset(L.y, 0, sizeof(L.y));
+      int dc = degCount();
+      for (const auto& nt : riff) {
+        int d = nt.deg < dc ? nt.deg : dc - 1;
+        uint8_t xv = (uint8_t)clampf((d + 0.5f) / dc * 255.f, 0.f, 255.f);
+        for (int k = 0; k < 8; ++k) {
+          int t = nt.step * kTicksPerStep + k;
+          L.x[t] = xv;
+          L.y[t] = (uint8_t)(90 + 110 * (1.f - k / 8.f));  // filter "pluck" on every note
+          L.down[t >> 3] |= (uint8_t)(1u << (t & 7));
+        }
+      }
+      L.used = true;
     }
   }
 
@@ -948,7 +985,10 @@ struct Engine::Impl {
         case C_TILTON: ctx.tiltOn = c.a != 0; break;
         case C_SEQPLAY: seqPlaying = c.a != 0; if (seqPlaying) { tick = 0; step = 0; tickInBar = 0; tickAcc = 0; } break;
         case C_SEQREC: seqRec = c.a != 0; break;
-        case C_SEQCLEAR: memset(seq, 0, sizeof(seq)); break;
+        case C_SEQCLEAR:
+          memset(seq, 0, sizeof(seq));
+          if (c.a) { seq[0] = 0x1111; seq[2] = 0x1010; seq[4] = 0x5555; seq[5] = 0x8888 & ~0x1111; }
+          break;
         case C_LOOP:
           if (c.a == 0) {  // record one bar into a new (or the oldest) layer
             if (recLayer < 0) {
@@ -978,6 +1018,8 @@ struct Engine::Impl {
           break;
         case C_SAMPLE: setSample((const int16_t*)c.p, c.a, c.b); break;
         case C_VOL: vol = clampf(c.x, 0, 1.5f); break;
+        case C_SEED: seedParty(); break;
+        case C_SPACE: space = clampf(c.x, 0, 1); break;
       }
       t = (t + 1) & (kQ - 1);
     }
@@ -1124,10 +1166,10 @@ struct Engine::Impl {
       int rd = (delayW - dly) & (kDelayLen - 1);
       float dv = delayBuf[rd] * (1.f / 32768.f);
       delayLp += (dv - delayLp) * 0.35f;
-      float w = clampf(sendBus[i] + d * 0.05f + delayLp * 0.42f, -1.f, 1.f);
+      float w = clampf(sendBus[i] + d * 0.05f + delayLp * 0.42f * (0.5f + space), -1.f, 1.f);
       delayBuf[delayW] = (int16_t)(w * 32767.f);
       delayW = (delayW + 1) & (kDelayLen - 1);
-      mix += dv * 0.55f;
+      mix += dv * 0.55f * (0.5f + space);
       // history for FX
       float hc = clampf(mix, -1.f, 1.f);
       hist[histW & (kHist - 1)] = (int16_t)(hc * 32767.f);
@@ -1210,9 +1252,16 @@ void Engine::setTiltEnabled(bool on) { PUSH(C_TILTON, on ? 1 : 0, 0, 0, 0, 0, nu
 void Engine::seqPlay(bool on) { PUSH(C_SEQPLAY, on ? 1 : 0, 0, 0, 0, 0, nullptr); }
 void Engine::seqRecord(bool on) { PUSH(C_SEQREC, on ? 1 : 0, 0, 0, 0, 0, nullptr); }
 void Engine::seqClear() { PUSH(C_SEQCLEAR, 0, 0, 0, 0, 0, nullptr); }
+void Engine::seqReset() { PUSH(C_SEQCLEAR, 1, 0, 0, 0, 0, nullptr); }
 void Engine::loopCmd(int cmd) { PUSH(C_LOOP, cmd, 0, 0, 0, 0, nullptr); }
 void Engine::setSample(const int16_t* d, int n, int sr) { PUSH(C_SAMPLE, n, sr, 0, 0, 0, d); }
 void Engine::setMasterVolume(float v) { PUSH(C_VOL, 0, 0, 0, v, 0, nullptr); }
+void Engine::seedPartyLoop() { PUSH(C_SEED, 0, 0, 0, 0, 0, nullptr); }
+void Engine::setSpace(float s) { PUSH(C_SPACE, 0, 0, 0, s, 0, nullptr); }
+const int16_t* Engine::defaultSample(int& samples, int& sampleRate) const {
+  samples = impl_->defLen; sampleRate = kDefaultSampleRate;
+  return impl_->defSample;
+}
 #undef PUSH
 
 void Engine::render(int16_t* out, int n) { impl_->render(out, n); }

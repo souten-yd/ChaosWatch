@@ -8,6 +8,9 @@
 // Settings: Arduino Preferences (NVS), namespace "chaoswatch", key "cfg".
 #include "DevicePlatform.h"
 #include <M5Unified.h>
+#ifdef CW_LAUNCHER
+#include "../launcher/back.h"
+#endif
 
 namespace cwhal {
 
@@ -63,6 +66,20 @@ int DevicePlatform::loadSettings(void* data, int maxLen) {
   size_t n = prefs_.getBytesLength(kNvsKey);
   if (n == 0 || n > (size_t)maxLen) return 0;  // absent or from an incompatible (larger) version
   return (int)prefs_.getBytes(kNvsKey, data, n);
+}
+
+bool DevicePlatform::canReturnToLauncher() const {
+#ifdef CW_LAUNCHER
+  return true;
+#else
+  return false;
+#endif
+}
+
+void DevicePlatform::returnToLauncher() {
+#ifdef CW_LAUNCHER
+  cwlauncher::backToLauncher();  // stops the speaker, then asks the launcher to boot (does not return)
+#endif
 }
 
 }  // namespace cwhal

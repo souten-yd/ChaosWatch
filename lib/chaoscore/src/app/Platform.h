@@ -18,6 +18,9 @@ class Platform {
   // Persist small settings blob (theme etc). Optional.
   virtual void saveSettings(const void* data, int len) { (void)data; (void)len; }
   virtual int loadSettings(void* data, int maxLen) { (void)data; (void)maxLen; return 0; }
+  // ControlDeck launcher: true only when this firmware was started from the launcher.
+  virtual bool canReturnToLauncher() const { return false; }
+  virtual void returnToLauncher() {}  // does not return when canReturnToLauncher()
 };
 
 }  // namespace cw
