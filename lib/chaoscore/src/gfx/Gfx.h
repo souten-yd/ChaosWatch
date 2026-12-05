@@ -30,7 +30,7 @@ inline uint16_t blend565(uint16_t a, uint16_t b, uint8_t t) {
 }
 
 // Which part of the picture is being drawn (for the device's per-section timing in [stat]; no effect on pixels).
-enum GfxSection : int { SEC_CONTENT = 0, SEC_TEXT, SEC_RING, SEC_PLAY, SEC_COUNT };
+enum GfxSection : int { SEC_CONTENT = 0, SEC_TEXT, SEC_RING, SEC_PLAY, SEC_BG, SEC_SPEC, SEC_FIG, SEC_TRAIL, SEC_COUNT };
 
 class Gfx {
  public:

@@ -15,6 +15,7 @@
 #include "app/App.h"
 #include "engine/Engine.h"
 #include "ui/Ui.h"
+#include "gfx/TileGfx.h"
 
 using namespace cw;
 using Clk = std::chrono::steady_clock;
@@ -128,6 +129,21 @@ int main() {
       printf(" %s %5.0f/%4ld/%4ld", tcode[th], f.mean, calls, area / 1000);
     }
     printf("\n");
+  }
+  // triangles by part of the picture (NEON, the default theme): one full-draw frame through TileGfx
+  {
+    static const char* names[] = {"rest", "text", "ring", "play", "bg", "spectrum", "figure", "trail"};
+    const Scn views[] = {{"KAOS", Mode::KAOS, 0}, {"PADS", Mode::PADS, 0}, {"SAMPLE", Mode::SAMPLE, 0}};
+    for (const Scn& sc : views) {
+      Rig r; r.init(); r.run(0.3f, true, 233, 233); r.toMode(sc.mode); r.run(1.f, sc.mode != Mode::PADS, 200, 150);
+      UiModel m = r.app.model(); m.theme = Theme::NEON;
+      SoftGfx sg(466, 466); TileGfx tg(sg);
+      tg.frame([&] { renderUi(tg, m); });
+      const auto& st = tg.stats();
+      printf("NEON %-7s triangles by part:", sc.name);
+      for (int i = 0; i < SEC_COUNT; ++i) printf(" %s %u/%uK", names[i], st.secTri[i], st.secArea[i] / 1000);
+      printf("  (calls %u + total tri %u)\n", st.secCalls[0] + st.secCalls[1] + st.secCalls[2] + st.secCalls[3] + st.secCalls[4] + st.secCalls[5] + st.secCalls[6] + st.secCalls[7], st.calls[TileGfx::P_TRI]);
+    }
   }
   return bad;
 }

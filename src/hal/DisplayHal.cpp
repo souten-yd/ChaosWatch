@@ -47,57 +47,62 @@ bool DisplayHal::begin() {
 }
 
 void DisplayHal::pushAll() {
+  uint32_t t0 = micros();
   M5.Display.startWrite();
   canvas_.pushSprite(&M5.Display, ox_, oy_);
+  uint32_t t1 = micros();
   M5.Display.endWrite();  // autoDisplay framebuffer -> flush to panel here
+  copyUs_ += t1 - t0;
+  flushUs_ += micros() - t1;
+  pushPx_ += (uint32_t)kCanvasW * kCanvasH;
+  ++pushRects_;
 }
 
-// Push only what changed. TileGfx mixes every drawing call into a hash of each 16x16 tile it touches; a tile whose
-// hash equals last frame's holds exactly last frame's pixels (the renderer is deterministic), so it is not copied
-// to the panel framebuffer and not flushed over QSPI. Nothing is read back from PSRAM. Neighbouring dirty tiles of
-// a tile row go out as one clipped pushSprite(). Many dirty tiles (> 60 %) -> one plain full push. A full push is
-// also forced every 3 s (cures anything the panel lost, e.g. after the mic hand-over) and on the first frame.
-// -DCW_FULL_PUSH=1 turns the partial push off (to compare [stat] push numbers on the device).
+// Push only what changed. TileGfx mixes every drawing call into a hash of each 16x16 tile it touches; a tile whose hash equals
+// last frame's holds exactly last frame's pixels (the renderer is deterministic). The changed tiles are grouped into at most 8
+// rectangles (TileGfx::clusterDirty). Each rectangle gets its own startWrite / clip / pushSprite / endWrite: the panel framebuffer
+// (Panel_AMOLED_Framebuffer, autoDisplay) flushes the bounding box of everything written inside one startWrite..endWrite, so ONE
+// write for scattered changes would flush a box around all of them (= the whole screen); one write per rectangle flushes only
+// that rectangle. If the rectangles together cover more than 60 % of the screen, or on the first frame and every 3 s, one plain
+// full push. -DCW_FULL_PUSH=1 always pushes the whole canvas (to compare [stat] numbers on the device).
 void DisplayHal::present() {
   uint32_t t0 = micros();
-  constexpr int kTile = cw::TileGfx::kTile, kTilesX = cw::TileGfx::kTilesX, kTilesY = cw::TileGfx::kTilesY, kTiles = cw::TileGfx::kTiles;
-  const int W = kCanvasW, H = kCanvasH;
-  diffUs_ = 0;
+  diffUs_ = 0; pushPx_ = 0; pushRects_ = 0; copyUs_ = 0; flushUs_ = 0;
+  constexpr int kTiles = cw::TileGfx::kTiles;
+  dirtyTiles_ = kTiles;
 #if CW_FULL_PUSH
   pushAll();
-  dirtyTiles_ = kTiles;
 #else
   int dirty = 0;
-  bool d[kTiles];
-  bool force = !haveHash_ || ++framesSinceFull_ >= 180;
-  for (int i = 0; i < kTiles; ++i) { d[i] = force || tile_.tileDirty(i); dirty += d[i]; }
+  for (int i = 0; i < kTiles; ++i) dirty += tile_.tileDirty(i) ? 1 : 0;
   dirtyTiles_ = dirty;
+  bool force = !haveHash_ || ++framesSinceFull_ >= 180;
   haveHash_ = true;
-  int runs = 0;  // each clipped pushSprite is a call of its own: many small runs are slower than one full push
-  for (int ty = 0; ty < kTilesY; ++ty)
-    for (int tx = 0; tx < kTilesX; ++tx) if (d[ty * kTilesX + tx] && (tx == 0 || !d[ty * kTilesX + tx - 1])) ++runs;
-  if (force || dirty > kTiles * 3 / 5 || runs > 40) {
+  cw::TileGfx::PixRect rs[8];
+  int n = 0;
+  uint32_t area = 0;
+  if (!force && dirty > 0) {
+    n = tile_.clusterDirty(rs, 8);
+    for (int i = 0; i < n; ++i) area += (uint32_t)(rs[i].x1 - rs[i].x0 + 1) * (uint32_t)(rs[i].y1 - rs[i].y0 + 1);
+  }
+  if (force || area > (uint32_t)kCanvasW * kCanvasH * 6 / 10) {
     framesSinceFull_ = 0;
     pushAll();
-  } else if (dirty > 0) {
-    M5.Display.startWrite();
-    for (int ty = 0; ty < kTilesY; ++ty) {
-      int tx = 0;
-      while (tx < kTilesX) {
-        if (!d[ty * kTilesX + tx]) { ++tx; continue; }
-        int run = tx;
-        while (run + 1 < kTilesX && d[ty * kTilesX + run + 1]) ++run;
-        int x = tx * kTile, y = ty * kTile;
-        int w = (run + 1) * kTile - x, h = kTile;
-        if (x + w > W) w = W - x;
-        if (y + h > H) h = H - y;
-        M5.Display.setClipRect(ox_ + x, oy_ + y, w, h);
-        canvas_.pushSprite(&M5.Display, ox_, oy_);
-        tx = run + 1;
-      }
+  } else {
+    for (int i = 0; i < n; ++i) {
+      int w = rs[i].x1 - rs[i].x0 + 1, h = rs[i].y1 - rs[i].y0 + 1;
+      uint32_t a = micros();
+      M5.Display.startWrite();
+      M5.Display.setClipRect(ox_ + rs[i].x0, oy_ + rs[i].y0, w, h);
+      canvas_.pushSprite(&M5.Display, ox_, oy_);
+      M5.Display.clearClipRect();
+      uint32_t b = micros();
+      M5.Display.endWrite();  // flushes just this rectangle
+      copyUs_ += b - a;
+      flushUs_ += micros() - b;
+      pushPx_ += (uint32_t)w * h;
+      ++pushRects_;
     }
-    M5.Display.clearClipRect();
-    M5.Display.endWrite();
   }
 #endif
   pushUs_ = micros() - t0;

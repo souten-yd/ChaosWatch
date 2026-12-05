@@ -73,7 +73,7 @@ void disc(Gfx& g, float x, float y, float r, Col c) {
 void circ(Gfx& g, float x, float y, float r, Col c) { if (r >= 1) g.drawCircle(R(x), R(y), R(r), c); }
 
 #ifndef CW_ARC_COARSE
-#define CW_ARC_COARSE 0
+#define CW_ARC_COARSE 1
 #endif
 #if CW_ARC_COARSE
 constexpr float kArcChord = 21.f, kArcLineChord = 10.5f;  // 1.5x fewer triangles (device bisect build)

@@ -34,14 +34,11 @@ using namespace cwhal;
 #define CW_RETAINED 1
 #endif
 #ifndef CW_HIST_INTERNAL
-#define CW_HIST_INTERNAL 1
+#define CW_HIST_INTERNAL 0   // FX history in PSRAM (no speed difference measured; 64 KB of internal RAM saved)
 #endif
 #ifndef CW_ARC_COARSE
-#define CW_ARC_COARSE 0
+#define CW_ARC_COARSE 1
 #endif
-#define CW_RETAINED_FLAG CW_RETAINED
-#define CW_HIST_FLAG CW_HIST_INTERNAL
-#define CW_ARC_FLAG CW_ARC_COARSE
 
 static cw::Engine g_engine;
 static cw::App g_app;
@@ -57,49 +54,10 @@ static uint32_t g_fpsWindowStart = 0;
 static float g_fps = 0;
 static uint32_t g_lastFrameMs = 0;
 static uint32_t g_nextLogMs = 0;
-static uint32_t g_maxFrameUs = 0, g_sumRenderUs = 0, g_sumPushUs = 0, g_sumDiffUs = 0, g_sumDirty = 0;
+static uint32_t g_maxFrameUs = 0, g_sumRenderUs = 0, g_sumPushUs = 0, g_sumDiffUs = 0, g_sumDirty = 0, g_sumCopyUs = 0, g_sumFlushUs = 0, g_sumPushPx = 0, g_sumPushRects = 0;
 static uint32_t g_sumSecUs[cw::SEC_COUNT] = {}, g_sumCalls[cw::TileGfx::P_COUNT] = {}, g_sumArea[cw::TileGfx::P_COUNT] = {};
+static uint32_t g_sumSecTri[cw::SEC_COUNT] = {};
 static uint32_t g_sumPass1 = 0, g_sumPass2 = 0, g_sumCmds = 0, g_sumRects = 0, g_sumExec = 0, g_sumSkip = 0, g_sumTwoPass = 0;
-
-// ---- input task -----------------------------------------------------------------------------------
-// Touch / keys / IMU are read by a task of their own (core 1, priority 2: above the UI task, so a touch is read even in the
-// middle of a 60 ms frame; the reads are I2C waits that do not use the CPU, so the drawing goes on in between). It is the ONLY
-// caller of M5.update(). The App is not thread safe: every call into it (here and in loop()) is made while holding g_appMutex.
-// The Engine command queue has a single producer at a time because of that mutex. The renderer works on a copy of the model.
-// Build switch (bisecting the 7c863a1 slowdown on the device): -DCW_INPUT_TASK=0 reads touch / keys at the frame head, in the pacing wait and
-// after the render, on the loop task, without any lock (the pre-7c863a1 behaviour). Default 1 = the input task below.
-#ifndef CW_INPUT_TASK
-#define CW_INPUT_TASK 1
-#endif
-static SemaphoreHandle_t g_appMutex = nullptr;
-#if CW_INPUT_TASK
-struct AppLock {
-  AppLock() { xSemaphoreTake(g_appMutex, portMAX_DELAY); }
-  ~AppLock() { xSemaphoreGive(g_appMutex); }
-};
-#else
-struct AppLock { AppLock() {} };
-#endif
-static uint32_t g_inputPolls = 0, g_inputMaxUs = 0;
-static TaskHandle_t g_inputTask = nullptr;
-#if CW_INPUT_TASK
-static void inputTask(void*) {
-  TickType_t wake = xTaskGetTickCount();
-  for (;;) {
-    vTaskDelayUntil(&wake, pdMS_TO_TICKS(kInputPollMs) > 0 ? pdMS_TO_TICKS(kInputPollMs) : 1);
-    uint32_t t0 = micros();
-    M5.update();  // I2C: touch, power key; GPIO: the two keys
-    {
-      AppLock lock;
-      g_input.pollFast(g_app);
-      g_input.pollSlow(g_app, millis());
-    }
-    uint32_t dt = micros() - t0;
-    ++g_inputPolls;
-    if (dt > g_inputMaxUs) g_inputMaxUs = dt;
-  }
-}
-#endif
 
 void setup() {
 #ifdef CW_LAUNCHER
@@ -133,11 +91,6 @@ void setup() {
   g_app.init(&g_engine, &g_platform);  // App may loadSettings() / configure the engine here
   g_input.begin(g_display.originX(), g_display.originY());
   g_audio.begin(&g_engine);            // start streaming last, once the engine is configured
-#if CW_INPUT_TASK
-  g_appMutex = xSemaphoreCreateMutex();
-  // 8 KB internal-RAM stack (the default allocator): nothing here may touch flash (see DevicePlatform::flush)
-  xTaskCreatePinnedToCore(inputTask, "cw_input", 8192, nullptr, 2, &g_inputTask, 1);
-#endif
 
   g_fpsWindowStart = g_lastFrameMs = millis();
   g_nextLogMs = g_fpsWindowStart + kLogPeriodMs;
@@ -155,15 +108,12 @@ void loop() {
   uint32_t now = millis();
   uint32_t since = now - g_lastFrameMs;
   if (since < kMinFrameMs) {
-#if CW_INPUT_TASK
-    while (millis() - g_lastFrameMs < kMinFrameMs) vTaskDelay(1);  // (touch is read by the input task)
-#else
+    // wait for the next frame in short slices and keep reading the touch panel meanwhile
     while (millis() - g_lastFrameMs < kMinFrameMs) {
       vTaskDelay(pdMS_TO_TICKS(kInputPollMs) > 0 ? pdMS_TO_TICKS(kInputPollMs) : 1);
       M5.update();
       g_input.pollFast(g_app);
     }
-#endif
     now = millis();
   } else {
     vTaskDelay(1);  // let IDLE1 / lower-prio work run even when we are behind
@@ -172,20 +122,15 @@ void loop() {
   g_lastFrameMs = now;
   uint32_t t0 = micros();
 
-#if !CW_INPUT_TASK
   M5.update();
   g_input.poll(g_app, now);  // keys + touch + tilt + battery at the frame head
-#endif
   // ---- app (under the lock) + a copy of the model for the renderer -----------------------------------
   static cw::UiModel snap;
-  {
-    AppLock lock;
-    g_mic.poll(g_app);
-    g_platform.tick(now);
-    g_app.setFps(g_fps);
-    g_app.update(now);
-    snap = g_app.model();
-  }
+  g_mic.poll(g_app);
+  g_platform.tick(now);
+  g_app.setFps(g_fps);
+  g_app.update(now);
+  snap = g_app.model();
   g_platform.flush(now);  // deferred NVS writes / launcher switch: flash work belongs on this task, outside the lock
 
   // ---- render (retained mode: only what changed is drawn) + push ------------------------------------
@@ -194,10 +139,8 @@ void loop() {
   tg.frame([&] { cw::renderUi(tg, snap); });
   uint32_t renderUs = micros() - tr;
   g_display.present();
-#if !CW_INPUT_TASK
   M5.update();
-  g_input.pollFast(g_app);  // sound before pixels of the next frame: read the touch once more right after the push
-#endif
+  g_input.pollFast(g_app);  // read the touch once more right after the push
 
   // ---- stats ----------------------------------------------------------------------------
   uint32_t frameUs = micros() - t0;
@@ -205,11 +148,13 @@ void loop() {
   g_sumRenderUs += renderUs;
   g_sumPushUs += g_display.lastPushUs();
   g_sumDiffUs += g_display.lastDiffUs();
+  g_sumCopyUs += g_display.lastCopyUs(); g_sumFlushUs += g_display.lastFlushUs(); g_sumPushPx += g_display.lastPushPx(); g_sumPushRects += (uint32_t)g_display.lastPushRects();
   g_sumDirty += (uint32_t)g_display.lastDirtyTiles();
   {
     const cw::TileGfx::Stats& gs = g_display.gfx().stats();
     for (int i = 0; i < cw::SEC_COUNT; ++i) g_sumSecUs[i] += gs.secUs[i];
     for (int i = 0; i < cw::TileGfx::P_COUNT; ++i) { g_sumCalls[i] += gs.calls[i]; g_sumArea[i] += gs.area[i]; }
+    for (int i = 0; i < cw::SEC_COUNT; ++i) g_sumSecTri[i] += gs.secTri[i];
     g_sumPass1 += gs.pass1Us; g_sumPass2 += gs.pass2Us; g_sumCmds += (uint32_t)gs.cmds; g_sumRects += (uint32_t)gs.rects;
     g_sumExec += gs.executed; g_sumSkip += gs.skipped; g_sumTwoPass += gs.passes == 2 ? 1 : 0;
   }
@@ -221,23 +166,28 @@ void loop() {
     if ((int32_t)(now - g_nextLogMs) >= 0) {
       g_nextLogMs = now + kLogPeriodMs;
       Serial.printf(
-          "[stat] fps %.1f | render %lu us push %lu us (diff %lu us, dirty tiles %lu/%d) max frame %lu us | audio blk %lu "
+          "[stat] fps %.1f | render %lu us push %lu us (copy %lu us, flush %lu us, %lu rects, %lu Kpx sent, dirty tiles %lu/%d) max frame %lu us | audio blk %lu "
           "underrun %lu maxRender %lu us maxGap %lu us | heap %u (min %u) int-dma %u | psram %u\n",
           g_fps, (unsigned long)(g_sumRenderUs / g_frames), (unsigned long)(g_sumPushUs / g_frames),
-          (unsigned long)(g_sumDiffUs / g_frames), (unsigned long)(g_sumDirty / g_frames), 30 * 30,
+          (unsigned long)(g_sumCopyUs / g_frames), (unsigned long)(g_sumFlushUs / g_frames), (unsigned long)(g_sumPushRects / g_frames),
+          (unsigned long)(g_sumPushPx / g_frames / 1000), (unsigned long)(g_sumDirty / g_frames), 30 * 30,
           (unsigned long)g_maxFrameUs, (unsigned long)g_audio.blocks(), (unsigned long)g_audio.underruns(),
           (unsigned long)g_audio.maxRenderUs(), (unsigned long)g_audio.maxGapUs(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
           (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), (unsigned)ESP.getFreePsram());
       Serial.printf(
           "[draw] per frame: time us rest %lu text %lu ring %lu play %lu | retained: two-pass frames %lu/%lu, record %lu us, replay %lu us "
-          "(%lu calls recorded, %lu rects, %lu replayed, %lu skipped) | input task: %lu polls, worst %lu us\n",
+          "(%lu calls recorded, %lu rects, %lu replayed, %lu skipped)\n",
           (unsigned long)(g_sumSecUs[cw::SEC_CONTENT] / g_frames), (unsigned long)(g_sumSecUs[cw::SEC_TEXT] / g_frames),
           (unsigned long)(g_sumSecUs[cw::SEC_RING] / g_frames), (unsigned long)(g_sumSecUs[cw::SEC_PLAY] / g_frames),
           (unsigned long)g_sumTwoPass, (unsigned long)g_frames, (unsigned long)(g_sumPass1 / g_frames), (unsigned long)(g_sumPass2 / g_frames),
           (unsigned long)(g_sumCmds / g_frames), (unsigned long)(g_sumRects / g_frames), (unsigned long)(g_sumExec / g_frames),
-          (unsigned long)(g_sumSkip / g_frames), (unsigned long)g_inputPolls, (unsigned long)g_inputMaxUs);
-      g_inputMaxUs = 0;
-      Serial.printf("[stack] input task free %u B, loop task free %u B | build: input_task=%d retained=%d hist_internal=%d arc_coarse=%d\n", (unsigned)(g_inputTask ? uxTaskGetStackHighWaterMark(g_inputTask) : 0), (unsigned)uxTaskGetStackHighWaterMark(nullptr), CW_INPUT_TASK, CW_RETAINED_FLAG, CW_HIST_FLAG, CW_ARC_FLAG);
+          (unsigned long)(g_sumSkip / g_frames));
+      Serial.printf("[stack] loop task free %u B | build: retained=%d hist_internal=%d arc_coarse=%d\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr), CW_RETAINED, CW_HIST_INTERNAL, CW_ARC_COARSE);
+      Serial.printf("[draw] triangles per frame by part: rest %lu text %lu ring %lu play %lu bg %lu spectrum %lu figure %lu trail %lu\n",
+                    (unsigned long)(g_sumSecTri[cw::SEC_CONTENT] / g_frames), (unsigned long)(g_sumSecTri[cw::SEC_TEXT] / g_frames),
+                    (unsigned long)(g_sumSecTri[cw::SEC_RING] / g_frames), (unsigned long)(g_sumSecTri[cw::SEC_PLAY] / g_frames),
+                    (unsigned long)(g_sumSecTri[cw::SEC_BG] / g_frames), (unsigned long)(g_sumSecTri[cw::SEC_SPEC] / g_frames),
+                    (unsigned long)(g_sumSecTri[cw::SEC_FIG] / g_frames), (unsigned long)(g_sumSecTri[cw::SEC_TRAIL] / g_frames));
       Serial.printf(
           "[draw] full-draw calls (first pass) screen %lu px %lu line %lu rect %lu rrect %lu circ %lu tri %lu arc %lu | area Kpx screen %lu rect %lu rrect %lu circ %lu tri %lu arc %lu\n",
           (unsigned long)(g_sumCalls[cw::TileGfx::P_SCREEN] / g_frames), (unsigned long)(g_sumCalls[cw::TileGfx::P_PIXEL] / g_frames),
@@ -258,6 +208,8 @@ void loop() {
     }
     g_frames = 0;
     g_sumRenderUs = g_sumPushUs = g_sumDiffUs = g_sumDirty = 0;
+    g_sumCopyUs = g_sumFlushUs = g_sumPushPx = g_sumPushRects = 0;
+    memset(g_sumSecTri, 0, sizeof g_sumSecTri);
     g_sumPass1 = g_sumPass2 = g_sumCmds = g_sumRects = g_sumExec = g_sumSkip = g_sumTwoPass = 0;
     memset(g_sumSecUs, 0, sizeof g_sumSecUs); memset(g_sumCalls, 0, sizeof g_sumCalls); memset(g_sumArea, 0, sizeof g_sumArea);
     g_fpsWindowStart = now;

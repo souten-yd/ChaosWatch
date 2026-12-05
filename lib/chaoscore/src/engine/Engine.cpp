@@ -999,7 +999,7 @@ struct Engine::Impl {
     buildPartyGrid();
     // the FX history is written EVERY sample: keep it in internal RAM (a PSRAM write can stall for ms while the display push owns the bus)
 #ifndef CW_HIST_INTERNAL
-#define CW_HIST_INTERNAL 1
+#define CW_HIST_INTERNAL 0
 #endif
 #if CW_HIST_INTERNAL
     hist = (int16_t*)allocFast(kHist * sizeof(int16_t));

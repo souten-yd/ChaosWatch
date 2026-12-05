@@ -39,8 +39,10 @@ void gring(Gfx& g, float cx, float cy, float r, Col c) {
 }
 void ntext(Gfx& g, float x, float y, const char* s, float w, float h, Col c, int align = 0, float th = 2) {
   SegFont f; f.w = w; f.h = h; f.gap = w * 0.38f; f.lines = true;
-  f.th = th + 3; f.on = dimc(c, 0.3f);
-  segText(g, x, y, s, f, align);
+  if (h >= 26) {  // the glow pass doubles the strokes: only for the big headings (device: each stroke is 2 triangle calls)
+    f.th = th + 3; f.on = dimc(c, 0.3f);
+    segText(g, x, y, s, f, align);
+  }
   f.th = th; f.on = c;
   segText(g, x, y, s, f, align);
 }
@@ -95,6 +97,7 @@ void bezel(const Frame& f, bool dimAll) {
 
 // ------------------------------------------------------------- scope decor
 void scopeBg(const Frame& f, bool spokes) {
+  SectionScope secBg_(f.g, SEC_BG);
   Gfx& g = f.g; const UiModel& m = f.m;
   float rot = rotq(f, f.sec * 9.f);
   circ(g, CX, CY, 198, DEEP2);
@@ -114,6 +117,7 @@ void scopeBg(const Frame& f, bool spokes) {
 }
 
 void spectrumRing(const Frame& f, float r1) {
+  SectionScope secSpec_(f.g, SEC_SPEC);
   Gfx& g = f.g;
   float rot = rotq(f, f.sec * -14.f);
   for (int i = 0; i < 32; ++i) {
@@ -122,20 +126,21 @@ void spectrumRing(const Frame& f, float r1) {
     float a = rot + i * 11.25f;
     V2 p0 = polar(r1, a), p1 = polar(r1 - len, a);
     Col c = hsv(0.5f + 0.4f * tri(i / 32.f + 0.02f * f.sec), 0.85f, 1.f);
-    wline(g, p0.x, p0.y, p1.x, p1.y, 6, dimc(c, 0.3f));
+    if (len > 22.f) wline(g, p0.x, p0.y, p1.x, p1.y, 6, dimc(c, 0.3f));  // glow only on the tall bars
     wline(g, p0.x, p0.y, p1.x, p1.y, 2.5f, c);
   }
 }
 
 // Lissajous figure: frequency ratio follows the note, size follows level.
 void lissajous(const Frame& f, float R) {
+  SectionScope secFig_(f.g, SEC_FIG);
   Gfx& g = f.g; const UiModel& m = f.m;
   int note = m.note >= 0 ? m.note : 0;
   float a = 1.f + (float)(note % 4), b = 2.f + (float)((note / 4) % 3);
   if (a == b) b += 1;
   float ph = f.sec * 75.f;
-  const int N = 72;
-  float px[N + 1], py[N + 1];
+  const int N = 48;
+  float px[N + 2], py[N + 2];
   for (int i = 0; i <= N; ++i) {
     float t = 360.f * i / N;
     px[i] = CX + R * fsin(a * t + ph);
@@ -143,12 +148,13 @@ void lissajous(const Frame& f, float R) {
   }
   Col c = m.note >= 0 ? hsv(0.48f + m.tx * 0.45f, 0.8f, 1.f) : VIO;
   Col d = dimc(c, 0.28f);
-  for (int i = 0; i < N; ++i) wline(g, px[i], py[i], px[i + 1], py[i + 1], 5, d);
+  for (int i = 0; i < N; i += 2) wline(g, px[i], py[i], px[i + 2], py[i + 2], 5, d);  // glow: one stroke per two segments
   for (int i = 0; i < N; ++i) wline(g, px[i], py[i], px[i + 1], py[i + 1], 1.7f, c);
 }
 
 // OBI: orbit-eye creature. Looks at (lx,ly), squints on the beat.
 void obi(const Frame& f, float x, float y, float s, float lx, float ly) {
+  SectionScope secFig_(f.g, SEC_FIG);
   Gfx& g = f.g;
   float squint = f.stepped ? (f.kick > 0.5f ? 0.45f : 1.f) : 1.f - 0.55f * f.kick * f.kick;
   float dx = lx - x, dy = ly - y, d = sqrtf(dx * dx + dy * dy);
@@ -175,6 +181,7 @@ void obi(const Frame& f, float x, float y, float s, float lx, float ly) {
 
 // Comet trail + sparks + ripples at the finger.
 void comet(const Frame& f, Col head) {
+  SectionScope secTrail_(f.g, SEC_TRAIL);
   Gfx& g = f.g; const UiModel& m = f.m;
   float px = 0, py = 0;
   bool have = false;

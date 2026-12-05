@@ -28,6 +28,7 @@ class TileGfx : public Gfx {
     uint32_t calls[P_COUNT] = {};   // drawing calls per type (first pass of the frame)
     uint32_t area[P_COUNT] = {};    // covered pixels (estimate)
     uint32_t secUs[SEC_COUNT] = {}; // time per section, both passes (needs a clock)
+    uint32_t secCalls[SEC_COUNT] = {}, secTri[SEC_COUNT] = {}, secArea[SEC_COUNT] = {};  // first pass: calls / triangles / covered pixels per section
     uint32_t pass1Us = 0, pass2Us = 0, skipped = 0, executed = 0;  // replay: calls skipped / executed
     int cmds = 0, rects = 0;        // recorded calls, clip rectangles replayed
     int passes = 0;                 // 1 = one full draw, 2 = hash pass + clipped / full draw
@@ -145,6 +146,9 @@ class TileGfx : public Gfx {
     if (x1 < x0 || y1 < y0) return false;
     ++st_.calls[type];
     st_.area[type] += (uint32_t)((x1 - x0 + 1) * (y1 - y0 + 1));
+    ++st_.secCalls[sec_];
+    st_.secArea[sec_] += (uint32_t)((x1 - x0 + 1) * (y1 - y0 + 1));
+    if (type == P_TRI) ++st_.secTri[sec_];
     uint32_t hh = 2166136261u;
     hh = (hh ^ (uint32_t)type) * 16777619u;
     hh = (hh ^ (uint32_t)(x & 0xFFFF)) * 16777619u;
@@ -174,10 +178,13 @@ class TileGfx : public Gfx {
     return true;
   }
 
-  // Group the changed tiles into a few rectangles (connected groups, bounding box each; overlapping boxes are merged; if there
-  // are more than kMaxRects one box around everything is used) and replay the recorded calls once per rectangle.
-  void replayDirty() {
-    constexpr int kMaxRects = 8;
+  // Group the changed tiles into at most maxRects pixel rectangles (connected groups with 2 tiles of slack, bounding box each;
+  // overlapping boxes are merged; if there are still more than maxRects, one box around everything). Used both to replay the
+  // recorded calls and to push the panel: a panel flush costs in proportion to the box it covers, so scattered changes go out as
+  // several small flushes instead of one big one.
+ public:
+  struct PixRect { int x0, y0, x1, y1; };
+  int clusterDirty(PixRect* out, int maxRects) const {
     static_assert(kTiles <= 1024, "label array");
     int lab[kTiles];
     for (int i = 0; i < kTiles; ++i) lab[i] = dirty_[i] ? 0 : -1;
@@ -195,7 +202,6 @@ class TileGfx : public Gfx {
         if (tx > r.x1) r.x1 = tx;
         if (ty < r.y0) r.y0 = ty;
         if (ty > r.y1) r.y1 = ty;
-        // 8-neighbourhood plus one tile of slack: close-by changes share a rectangle
         for (int dy = -2; dy <= 2; ++dy)
           for (int dx = -2; dx <= 2; ++dx) {
             int nx = tx + dx, ny = ty + dy;
@@ -206,7 +212,6 @@ class TileGfx : public Gfx {
       }
       rs[n++] = r;
     }
-    // merge overlapping boxes
     for (bool again = true; again;) {
       again = false;
       for (int i = 0; i < n && !again; ++i)
@@ -220,13 +225,28 @@ class TileGfx : public Gfx {
             again = true;
           }
     }
-    if (n > kMaxRects) { rs[0] = {bx0_, by0_, bx1_, by1_}; n = 1; }
-    for (int i = 0; i < n; ++i) {
-      int x0 = rs[i].x0 * kTile, y0 = rs[i].y0 * kTile, x1 = (rs[i].x1 + 1) * kTile - 1, y1 = (rs[i].y1 + 1) * kTile - 1;
-      if (x1 > 465) x1 = 465;
-      if (y1 > 465) y1 = 465;
-      replay(x0, y0, x1, y1, true);
+    if (n > maxRects) {
+      R all = {kTilesX, kTilesY, -1, -1};
+      for (int i = 0; i < n; ++i) {
+        if (rs[i].x0 < all.x0) all.x0 = rs[i].x0;
+        if (rs[i].y0 < all.y0) all.y0 = rs[i].y0;
+        if (rs[i].x1 > all.x1) all.x1 = rs[i].x1;
+        if (rs[i].y1 > all.y1) all.y1 = rs[i].y1;
+      }
+      rs[0] = all; n = 1;
     }
+    for (int i = 0; i < n; ++i) {
+      int x1 = (rs[i].x1 + 1) * kTile - 1, y1 = (rs[i].y1 + 1) * kTile - 1;
+      out[i] = {rs[i].x0 * kTile, rs[i].y0 * kTile, x1 > 465 ? 465 : x1, y1 > 465 ? 465 : y1};
+    }
+    return n;
+  }
+
+ private:
+  void replayDirty() {
+    PixRect rs[8];
+    int n = clusterDirty(rs, 8);
+    for (int i = 0; i < n; ++i) replay(rs[i].x0, rs[i].y0, rs[i].x1, rs[i].y1, true);
   }
 
   // Execute the recorded calls that touch the rectangle (x0,y0)-(x1,y1) (pixels, inclusive), clipped to it.
