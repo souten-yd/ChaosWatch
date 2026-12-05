@@ -19,10 +19,11 @@
 
 using namespace cw;
 
-static const char* kThemeNames[] = {"segment", "calc", "gamewatch", "neon", "blueprint"};
+static const char* kThemeNames[] = {"segment", "calc", "gamewatch", "neon", "blueprint", "vapor", "terminal", "paper", "aurora", "candy"};
+static_assert(sizeof(kThemeNames) / sizeof(kThemeNames[0]) == (int)Theme::COUNT, "kThemeNames must list every theme");
 
-enum Scene { SC_KAOS, SC_PADS, SC_SAMPLE, SC_MENU, SC_REC, SC_FX, SC_TOAST, SC_EMPTY, SC_IDLE, SC_COUNT };
-static const char* kSceneNames[] = {"kaos", "pads", "sample", "menu", "rec", "fx", "toast", "nosample", "idle"};
+enum Scene { SC_KAOS, SC_PADS, SC_SAMPLE, SC_MENU, SC_REC, SC_FX, SC_TOAST, SC_EMPTY, SC_IDLE, SC_PIANO, SC_PIANOFULL, SC_GUITAR, SC_GRID, SC_HELP, SC_COUNT };
+static const char* kSceneNames[] = {"kaos", "pads", "sample", "menu", "rec", "fx", "toast", "nosample", "idle", "piano", "pianofull", "guitar", "grid", "help"};
 
 static void touchPath(float t, float& x, float& y) {
   x = 0.5f + 0.27f * sinf(t * 0.0021f + 1.0f) + 0.07f * sinf(t * 0.0067f);
@@ -62,10 +63,13 @@ static void fillModel(UiModel& m, Theme th, Motion mo, Scene sc, uint32_t t) {
   Mode mode = Mode::KAOS;
   if (sc == SC_PADS) mode = Mode::PADS;
   if (sc == SC_SAMPLE || sc == SC_EMPTY || sc == SC_REC) mode = Mode::SAMPLE;
+  if (sc == SC_PIANO || sc == SC_PIANOFULL) mode = Mode::PIANO;
+  if (sc == SC_GUITAR) mode = Mode::GUITAR;
+  if (sc == SC_GRID) mode = Mode::GRID;
   m.mode = mode;
 
   // touch + trail
-  bool touching = (sc != SC_IDLE && sc != SC_MENU && sc != SC_REC && sc != SC_EMPTY && mode != Mode::PADS);
+  bool touching = (sc < SC_PIANO && sc != SC_IDLE && sc != SC_MENU && sc != SC_REC && sc != SC_EMPTY && mode != Mode::PADS);
   for (int i = 0; i < kTrailLen; ++i) m.trailAge[i] = 255;
   if (touching) {
     m.touchDown = true;
@@ -108,6 +112,34 @@ static void fillModel(UiModel& m, Theme th, Motion mo, Scene sc, uint32_t t) {
       }
       break;
     }
+    case Mode::PIANO:
+      m.program = 0; m.programName = "EPIANO"; m.chordModeName = "TRIAD"; m.sustainOn = true;
+      m.pianoSize = sc == SC_PIANO ? layout::kPianoBig : layout::kPianoFull;
+      m.pianoBase = 48;
+      m.ringLabel[0] = "OCT+"; m.ringLabel[1] = "CHORD"; m.ringLabel[2] = "SUS"; m.ringLabel[3] = "OCT-";
+      m.ringActive[1] = true;
+      for (int i = 0; i < kPianoKeys; ++i) { int s12 = i % 12; m.keyRole[i] = s12 == 6 ? 2 : ((s12 == 1 || s12 == 3 || s12 == 8 || s12 == 10 || s12 == 6) ? 1 : 0); }
+      m.keyLit[4] = 220; m.keyLit[8] = 140; m.keyLit[11] = 90; m.keyLit[16] = 255; m.note = 54;
+      break;
+    case Mode::GUITAR: {
+      m.program = 0; m.programName = "STEEL"; m.toneName = "STEEL"; m.capo = 2; m.chordSel = 2;
+      static const char* ch[8] = {"F#", "B-", "C#", "D", "E", "A", "G#7", "F#-"};
+      for (int i = 0; i < 8; ++i) { snprintf(m.chordLabel[i], 5, "%s", ch[i]); m.chordQual[i] = i == 1 || i == 7 ? 1 : (i == 6 ? 2 : 0); }
+      int8_t fr[6] = {-1, 4, 4, 3, 2, 0};
+      for (int i = 0; i < 6; ++i) m.chordFret[i] = fr[i];
+      m.stringLit[2] = 255; m.stringLit[3] = 150; m.strumDir = 1;
+      m.ringLabel[0] = "TONE"; m.ringLabel[1] = "CAPO"; m.ringLabel[2] = "MUTE"; m.ringLabel[3] = "STRUM";
+      m.ringActive[2] = false;
+      break;
+    }
+    case Mode::GRID:
+      m.program = 0; m.programName = "GRID"; m.gridScene = 1; m.barPos = fmodf(beats / 4.f, 1.f);
+      for (int r = 0; r < kGridRows; ++r)
+        for (int c = 0; c < kGridCols; ++c) { m.cellState[r][c] = (uint8_t)((r + c * 2) % 5 == 4 ? 0 : (r * 3 + c) % 5); m.cellKind[r][c] = (r + c) % 3 == 0 ? 2 : 1; if (m.cellState[r][c] == 0) m.cellKind[r][c] = 0; }
+      m.cellState[0][1] = 2; m.cellState[1][1] = 2; m.cellState[2][1] = 3;
+      m.ringLabel[0] = "REC"; m.ringLabel[1] = "AUTO"; m.ringLabel[2] = "CLEAR"; m.ringLabel[3] = "STOP";
+      m.ringActive[1] = true; m.gridAuto = true;
+      break;
     default:
       m.program = 0; m.programName = "GRAIN";
       m.ringLabel[0] = "LOOP"; m.ringLabel[1] = "ARP"; m.ringLabel[2] = "HOLD"; m.ringLabel[3] = "CLEAR";
@@ -123,15 +155,20 @@ static void fillModel(UiModel& m, Theme th, Motion mo, Scene sc, uint32_t t) {
   }
   if (sc == SC_TOAST) { m.toast = "ACID"; m.toastMs = t - 300; }
   if (sc == SC_MENU) {
-    static const MenuItemView items[9] = {{"THEME", "SEGMENT"}, {"MOTION", "SMOOTH"}, {"SCALE", "MINPENT"}, {"KEY", "F#"},
-                                          {"OCTAVES", "2"}, {"BPM", "124"}, {"FX", "STUTTER"}, {"TILT", "OFF"}, {"VOLUME", "80"}};
-    static MenuItemView it[9];
-    memcpy(it, items, sizeof(items));
-    static const char* tn[] = {"SEGMENT", "CALC", "GAMEWTCH", "NEON", "BLUEPRNT"};
-    it[0].value = tn[(int)th];
-    it[1].value = mo == Motion::SMOOTH ? "SMOOTH" : "STEPPED";
-    m.overlay = Overlay::MENU; m.menuCount = 9; m.menuSel = 3;
-    for (int i = 0; i < 9; ++i) m.menu[i] = it[i];
+    static const char* labs[21] = {"HELP", "THEME", "MOTION", "SCALE", "KEY", "OCTAVES", "BPM", "FX", "TILT", "VOLUME", "BRIGHT", "SLEEP", "HAPTIC", "SOUND", "MIC", "LOOP", "ARP", "SWING", "KIT", "SAVE", "ABOUT"};
+    static const char* vals[21] = {"OPEN", "", "", "MINPENT", "F#", "2", "124", "STUTTER", "OFF", "80", "70", "5 MIN", "ON", "SPEAKER", "AUTO", "4 BAR", "UP", "20", "909", "SLOT 1", "V0.9"};
+    static MenuItemView it[21];
+    static const char* tn[] = {"SEGMENT", "CALC", "GAMEWTCH", "NEON", "BLUEPRNT", "VAPOR", "TERMINAL", "PAPER", "AURORA", "CANDY"};
+    for (int i = 0; i < 21; ++i) { it[i].label = labs[i]; it[i].value = vals[i]; }
+    it[1].value = tn[(int)th];
+    it[2].value = mo == Motion::SMOOTH ? "SMOOTH" : "STEPPED";
+    m.overlay = Overlay::MENU; m.menuCount = 21; m.menuSel = 1;
+    for (int i = 0; i < 21; ++i) m.menu[i] = it[i];
+  }
+  if (sc == SC_HELP) {
+    static const char* hl[8] = {"TOUCH  PLAY NOTES", "X  PITCH ON SCALE", "Y  TIMBRE", "YEL KEY  PUNCH FX", "BLU KEY  RECORD", "LOOP  OVERDUB", "ARP  AUTO ARPEGGIO", "HOLD  LATCH SOUND"};
+    m.overlay = Overlay::HELP; m.helpPage = 1; m.helpPages = 4; m.helpTitle = "KAOS"; m.helpLineCount = 8;
+    for (int i = 0; i < 8; ++i) m.helpLine[i] = hl[i];
   }
   if (sc == SC_REC) {
     m.overlay = Overlay::RECORDING;
@@ -190,6 +227,7 @@ static void stills() {
     for (int sc = 0; sc < SC_COUNT; ++sc) {
       for (int mo = 0; mo < 2; ++mo) {
         if (mo == 1 && !(sc == SC_KAOS || sc == SC_PADS || sc == SC_SAMPLE)) continue;
+        g.fillScreen(0);  // round panel: corners are never drawn by the themes
         // pick a time where a beat just landed and several pads are flashing
         fillModel(m, (Theme)th, (Motion)mo, (Scene)sc, 12140 + sc * 977);
         renderUi(g, m);
@@ -218,6 +256,7 @@ static void anim() {
           m.toastMs = 20000 + (sc == SC_PADS ? 1400 : 3000);
         }
         if (sc == SC_KAOS && s > 0.9f) { m.fxActive = true; m.fxName = "STUTTER"; m.fxX = m.tx; m.fxY = m.ty; }
+        g.fillScreen(0);
         renderUi(g, m);
         snprintf(name, sizeof(name), "anim_%s_%s_%03d", kThemeNames[th], mo ? "stepped" : "smooth", i);
         save(g, name);

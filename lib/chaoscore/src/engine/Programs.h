@@ -7,7 +7,10 @@ namespace cw {
 // ---------- KAOS synth programs ----------
 enum Osc : uint8_t {
   O_SAW, O_SQR, O_FM, O_SUPER, O_PLUCK, O_FORMANT, O_RING, O_NOISE, O_ORGAN,
-  O_GLITCH, O_WOBBLE, O_PWMPAD, O_CHIP, O_SAMPLE, O_DRUMS, O_ACID
+  O_GLITCH, O_WOBBLE, O_PWMPAD, O_CHIP, O_SAMPLE, O_DRUMS, O_ACID,
+  // added with the sound library (programs 16..35, appended so saved indices stay valid)
+  O_SYNC, O_SUB, O_REESE, O_FMBASS, O_STRINGS, O_DRONE, O_SHIMMER, O_TINES, O_CLAV, O_MALLET,
+  O_GAMELAN, O_BRASS, O_WHISPER, O_CHOIR, O_WIND, O_LASER, O_BOOM, O_TOM, O_BITWAVE, O_STEPTRI
 };
 
 struct SynthProg {
@@ -28,7 +31,7 @@ struct SynthProg {
 };
 
 // name, osc, oct, cut, cutTop, res, atk, rel, fdec, env, glide, drive, delay, arp, gain
-static const SynthProg kSynthProgs[] = {
+static constexpr SynthProg kSynthProgs[] = {
   {"SAWLEAD", O_SAW, 0, 300, 9000, 1.2f, 0.005f, 0.25f, 0.3f, 1.0f, 0.04f, 1.2f, 0.25f, 0, 0.55f},
   {"ACID", O_ACID, -1, 180, 4200, 7.0f, 0.002f, 0.12f, 0.18f, 3.0f, 0.06f, 2.2f, 0.20f, 1, 0.38f},
   {"SQRBASS", O_SQR, -1, 150, 3000, 1.8f, 0.003f, 0.10f, 0.15f, 1.5f, 0.02f, 1.6f, 0.05f, 2, 0.48f},
@@ -45,8 +48,45 @@ static const SynthProg kSynthProgs[] = {
   {"ORGAN", O_ORGAN, 0, 9000, 9000, 0.7f, 0.01f, 0.08f, 0.3f, 0.0f, 0.0f, 1.3f, 0.20f, 0, 0.35f},
   {"DRUMKAOS", O_DRUMS, 0, 0, 0, 1.0f, 0, 0, 0, 0, 0, 1.0f, 0.10f, 0, 1.0f},
   {"MICSYNTH", O_SAMPLE, 0, 300, 12000, 1.4f, 0.005f, 0.25f, 0.3f, 0.0f, 0.0f, 1.0f, 0.25f, 3, 0.9f},
+
+  // ---- sound library (appended: indices 16..35). Y axis in the comment. ----
+  // lead
+  {"SYNCLEAD", O_SYNC, 0, 7000, 7000, 0.8f, 0.004f, 0.20f, 0.25f, 0.0f, 0.05f, 1.0f, 0.25f, 0, 0.50f},     // Y = slave pitch ratio 1..5
+  // bass
+  {"SUBBASS", O_SUB, -1, 2000, 2000, 0.7f, 0.004f, 0.12f, 0.20f, 0.0f, 0.03f, 1.0f, 0.05f, 2, 0.60f},      // Y = saturation (sine -> square-ish)
+  {"REESE", O_REESE, -1, 250, 2500, 1.4f, 0.010f, 0.20f, 0.40f, 1.0f, 0.05f, 1.6f, 0.08f, 2, 0.40f},      // Y = detune + brightness
+  {"FMBASS", O_FMBASS, -1, 5000, 5000, 0.7f, 0.002f, 0.10f, 0.18f, 0.0f, 0.02f, 1.0f, 0.05f, 2, 0.55f},   // Y = modulation index
+  // pad / strings
+  {"STRINGS", O_STRINGS, 0, 500, 6000, 0.9f, 0.35f, 0.80f, 0.50f, 0.0f, 0.06f, 1.0f, 0.35f, 7, 0.40f},    // Y = brightness
+  {"CHOIR", O_CHOIR, 0, 9000, 9000, 0.7f, 0.40f, 0.90f, 0.30f, 0.0f, 0.08f, 1.0f, 0.40f, 7, 0.45f},       // Y = vowel AH - OH - OO
+  // ambient
+  {"DRONE", O_DRONE, -1, 200, 3000, 1.2f, 0.90f, 1.80f, 0.50f, 0.0f, 0.25f, 1.0f, 0.45f, 7, 0.42f},       // Y = filter + fifth
+  {"SHIMMER", O_SHIMMER, 0, 12000, 12000, 0.7f, 0.50f, 1.50f, 0.50f, 0.0f, 0.20f, 1.0f, 0.55f, 7, 0.45f}, // Y = octave / fifth partials
+  {"WIND", O_WIND, 1, 0, 0, 3.5f, 0.60f, 1.00f, 0.30f, 0.0f, 0.30f, 1.0f, 0.45f, 7, 0.55f},               // Y = wander speed
+  // keys / pluck / mallet / metal
+  {"TINES", O_TINES, 0, 12000, 12000, 0.7f, 0.002f, 0.35f, 0.60f, 0.0f, 0.0f, 1.0f, 0.30f, 6, 0.50f},     // Y = bark + tine
+  {"CLAV", O_CLAV, 0, 1800, 1800, 1.0f, 0.001f, 0.08f, 0.18f, 3.0f, 0.0f, 1.2f, 0.20f, 6, 0.55f},          // Y = pickup comb position
+  {"MARIMBA", O_MALLET, 0, 12000, 12000, 0.7f, 0.001f, 0.15f, 0.45f, 0.0f, 0.0f, 1.0f, 0.30f, 6, 0.60f},  // Y = mallet hardness
+  {"GAMELAN", O_GAMELAN, 0, 12000, 12000, 0.7f, 0.001f, 0.60f, 1.10f, 0.0f, 0.0f, 1.0f, 0.40f, 3, 0.50f}, // Y = bar brightness
+  // brass / voice
+  {"BRASS", O_BRASS, 0, 500, 6000, 1.2f, 0.050f, 0.15f, 0.12f, 2.0f, 0.03f, 1.3f, 0.15f, 0, 0.45f},       // Y = brightness
+  {"WHISPER", O_WHISPER, 0, 9000, 9000, 0.7f, 0.08f, 0.40f, 0.30f, 0.0f, 0.10f, 1.0f, 0.40f, 7, 0.55f},   // Y = vowel A-E-I-O-U
+  // fx / drum-ish / retro
+  {"LASER", O_LASER, 0, 9000, 9000, 0.7f, 0.001f, 0.12f, 0.14f, 0.0f, 0.0f, 1.0f, 0.30f, 5, 0.40f},       // Y = dive depth
+  {"BOOM", O_BOOM, -1, 3000, 3000, 0.7f, 0.001f, 0.10f, 0.50f, 0.0f, 0.0f, 1.8f, 0.05f, 2, 0.70f},         // Y = decay length
+  {"SYNTOM", O_TOM, 0, 6000, 6000, 0.7f, 0.001f, 0.05f, 0.25f, 0.0f, 0.0f, 1.5f, 0.15f, 0, 0.65f},        // Y = decay length
+  {"BITWAVE", O_BITWAVE, 0, 12000, 12000, 0.7f, 0.002f, 0.08f, 0.20f, 0.0f, 0.0f, 1.0f, 0.20f, 5, 0.35f}, // Y = bit-pattern morph
+  {"STEPTRI", O_STEPTRI, -1, 12000, 12000, 0.7f, 0.002f, 0.06f, 0.20f, 0.0f, 0.0f, 1.0f, 0.05f, 2, 0.50f}, // Y = bit depth 2..4
 };
 constexpr int kNumSynthProgs = sizeof(kSynthProgs) / sizeof(kSynthProgs[0]);
+// SAMPLE mode renders through this entry (MICSYNTH). New programs are appended after it.
+constexpr int kSampleSynthProg = 15;
+static_assert(kSynthProgs[kSampleSynthProg].osc == O_SAMPLE, "MICSYNTH must stay at index 15");
+// Programs that are struck (envelope restarts on every note change / arp step).
+constexpr bool isStruckOsc(int o) {
+  return o == O_PLUCK || o == O_ACID || o == O_FM || o == O_TINES || o == O_CLAV || o == O_MALLET || o == O_GAMELAN ||
+         o == O_LASER || o == O_BOOM || o == O_TOM || o == O_FMBASS;
+}
 
 // ---------- SAMPLE mode programs ----------
 enum SampleAlgo : uint8_t { S_MELODY, S_GRAIN, S_REVERSE, S_STUTTER, S_SCRUB, S_LOFI, S_CHORD, S_OCTAVE };

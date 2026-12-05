@@ -62,6 +62,26 @@ class SoftGfx : public Gfx {
       hline(x + inset, x + w - 1 - inset, y + j, c);
     }
   }
+  // outline = fillRoundRect(outer) minus fillRoundRect(inner, inset 1): same rasterization as the fills
+  void drawRoundRect(int x, int y, int w, int h, int r, uint16_t c) override {
+    if (w <= 1 || h <= 1) { fillRect(x, y, w, h, c); return; }
+    auto span = [&](int rx, int ry, int rw, int rh, int rr, int j, int& a, int& b) {
+      rr = std::min(rr, std::min(rw, rh) / 2);
+      int inset = 0, dy = -1;
+      if (j < rr) dy = rr - j - 1; else if (j >= rh - rr) dy = j - (rh - rr);
+      if (dy >= 0) { float fy = dy + 0.5f; inset = rr - (int)floorf(sqrtf(std::max(0.f, (float)rr * rr - fy * fy)) + 0.5f); }
+      a = rx + inset; b = rx + rw - 1 - inset; (void)ry;
+    };
+    for (int j = 0; j < h; ++j) {
+      int a0, a1;
+      span(x, y, w, h, r, j, a0, a1);
+      if (j == 0 || j == h - 1 || w <= 2 || h <= 2) { hline(a0, a1, y + j, c); continue; }
+      int b0, b1;
+      span(x + 1, y + 1, w - 2, h - 2, std::max(0, r - 1), j - 1, b0, b1);
+      if (b0 > a0) hline(a0, std::min(b0 - 1, a1), y + j, c);
+      if (b1 < a1) hline(std::max(b1 + 1, a0), a1, y + j, c);
+    }
+  }
   void drawCircle(int cx, int cy, int r, uint16_t c) override {
     int x = r, y = 0, err = 1 - r;
     while (x >= y) {

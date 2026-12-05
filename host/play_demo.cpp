@@ -578,7 +578,7 @@ int main(int argc, char** argv) {
     Rig r;
     r.init();
     r.run(0.5f);
-    CHECK(r.m().loopPlay);
+    CHECK(!r.m().loopPlay && r.m().loopLayers == 2);  // silent start: prepared, waiting for the first action
     r.toMode(Mode::GRID);
     CHECK(r.m().mode == Mode::GRID);
     CHECK(!strcmp(r.m().ringLabel[0], "REC") && !strcmp(r.m().ringLabel[3], "AUTO"));

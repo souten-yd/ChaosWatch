@@ -1,0 +1,142 @@
+# 音源・サンプルの組・テーマ・実機の重さ（v0.3）
+
+利用者の要望（2026-12-05）: 音源の種類とサンプルのプリセットを各 20 種ずつ、表示テーマを 5 種、起動時は無音、設定に HELP、GRID の重さ、ピアノの当たりの狭さ。すべて合成・オリジナル（第三者の音源・製品の音色名や見た目は使っていない）。
+
+## 1. KAOS の音源 36 種（+20）
+
+追加分は既存 16 の後ろへ足した（保存済みの番号が変わらない）。SAMPLE モードが使う MICSYNTH は 15 番のまま（`kSampleSynthProg`）。実装は `lib/chaoscore/src/engine/Engine.cpp`（`SynthVoice::render`）、表は `Programs.h`。
+
+| カテゴリー | 名前 | 方式 | Y 軸 |
+|---|---|---|---|
+| リード | SYNCLEAD | ハードシンク（子の位相を親の周期で戻す） | 子の音程比 1〜5（包絡で動く） |
+| ベース | SUBBASS | 正弦＋ソフトクリップ | 飽和 |
+| ベース | REESE | 3 ソーのデチューン＋サブ＋ローパス | デチューン＋明るさ |
+| ベース | FMBASS | 2 オペ FM（比 1:1、指数が包絡で減衰）＋サブ | 変調指数 |
+| パッド/ストリングス | STRINGS | 3 ソー、各々ゆっくりした LFO で揺れる | 明るさ |
+| ボイス | CHOIR | 3 ソー＋5Hz ビブラート＋3 フォルマント | 母音 AH→OH→OO |
+| ボイス | WHISPER | ノイズ励振のフォルマント | 母音 A-E-I-O-U |
+| アンビエント | DRONE | ソー 2＋5 度＋サブ、ゆっくり動くフィルタ | フィルタ＋5 度の量 |
+| アンビエント | SHIMMER | 加算（1・2・3・4 倍音）＋トレモロ | 上の倍音の量 |
+| アンビエント/FX | WIND | ノイズを、音程のまわりでふらつく共鳴帯に通す | ふらつきの速さ |
+| キー | TINES | FM の電子ピアノ（ボディ＋14 倍のティン） | 噛みつき＋ティン |
+| プラック | CLAV | ソー−ずらしたソー（くし形）＋フィルタ包絡 | ピックアップ位置 |
+| マレット | MARIMBA | モーダル 1:4:10 | マレットの硬さ |
+| ベル/金属 | GAMELAN | 自由棒 1:2.76:5.40:8.93＋離調した双子（うなり） | 棒の明るさ |
+| ブラス | BRASS | 2 ソー、フィルタが開く・4 分音のスクープ | 明るさ |
+| FX | LASER | ピッチダイブ（正弦＋ソー） | ダイブの深さ |
+| ドラム系 | BOOM | ピッチ下降の正弦＋ソフトクリップ | 減衰の長さ |
+| ドラム系 | SYNTOM | 正弦＋膜の第 2 モード＋クリック | 減衰の長さ |
+| チップ/レトロ | BITWAVE | 8 ビット整数式の 1 周期波形 | 式の変化 |
+| チップ/レトロ | STEPTRI | 階段三角波（4 ビット風） | ビット深度 |
+
+- 叩く系（TINES CLAV MARIMBA GAMELAN LASER BOOM SYNTOM FMBASS と PLUCK ACID FM）は、音を変えるたび・アルペジオの 1 歩ごとに包絡を戻す（`isStruckOsc`）。
+- `fenv` と `pe`（速いピッチ包絡）は 1e-5 未満で 0 にする。指数減衰の累乗が非正規化数になると、PC の測定で MARIMBA が 2 倍、SYNTOM が 3.5 倍遅くなった（ESP32 の FPU でも同じ罠に当たる可能性がある）。
+- **CPU（host、1 声・1 ブロック 128 サンプル、SUPRSAW=1.0）**: 追加 20 種は 0.8〜1.6 倍（`ctest sound_library`、2.5 倍を超えたら不合格＝声数を減らす基準）。1 ブロックの予算は 4000µs で、host の実測は 2〜3µs（実機は桁違いに遅いので比だけを使う）。全部 1 声なので声数の調整は不要だった。
+- 試聴: `ctest` が `build-host/out/audio/kaos_library_all.wav`（36 種×2 秒、4 音のフレーズで Y を 0.1→0.9）と `kaos_library_index.txt`（開始秒）を出す。
+
+## 2. サンプルの組 20 種（SMP SET）
+
+`SamplePresets.cpp`（部品は `SampleParts.cpp`）。16kHz・4 秒・16 スライス（0.25 秒）は従来と同じで、`Engine` のバッファ 128KB を 2 枚（空いた方で合成してから差し替える。2 枚目は初めて別の組を選んだ時に確保）。**選んだ組だけ**を合成するので起動は遅くならない（既定の PARTY は従来どおり起動時に 1 組）。録ったサンプルがある間は録音が優先され、組の選択は保存されて DEL SMPL の後に効く。
+
+| # | 名前 | 内容 |
+|---|---|---|
+| 0 | PARTY | 従来の既定（ボーカルチョップ・和音スタブ・ブラス・FX） |
+| 1 | VOCAL | 母音・音節・息のチョップ |
+| 2 | STABS | ハウス風の和音・オルガン・パワースタブ |
+| 3 | BREAKS | ブレイクビーツ風のドラム片・ゴースト・ロール・逆シンバル |
+| 4 | LOFIKEY | FM のエレピ（和音・単音）＋テープの揺れ・ほこり |
+| 5 | SUBKIT | 長いサブキックのアナログ系キット |
+| 6 | PUNCHKIT | 硬く短いアナログ系キット |
+| 7 | BLIPS | チップのジャンプ・コイン・レーザー・アルペジオ・ノイズ |
+| 8 | CINEMA | 映画風のインパクト・ブラーム・ライザー・心音・クラスター |
+| 9 | AMBIENT | パッド・グラス・風・粒雲・ドローン・水泡 |
+| 10 | DNB | リース・サブ・タイトなスネア・ブレイク片 |
+| 11 | TRAP | ハットのロール（3〜6 連）・スライドするサブ・クラップ |
+| 12 | DISCO | 弦のスタブ・ギターのチャック・ベースのプラック・ホイッスル |
+| 13 | AFRO | コンガ・ボンゴ・トーキングドラム・アゴゴ・カリンバ |
+| 14 | GAMELAN | 金属棒 8 音（うなり）・ゴング・ボナン風 |
+| 15 | SYNTHWAV | アナログ風スタブ・アルペジオ・ゲートスネア・タム・リード |
+| 16 | DUBTECH | 低域を削った和音＋エコー・サイレン |
+| 17 | MALLETS | マリンバ・ビブラフォン・カリンバ・グロッケン風 |
+| 18 | GLITCH | クリック・ビット落とし・スタッター・モデム風 |
+| 19 | NATURE | 風・雨・水滴・鳥・コオロギ・雷・波・フクロウ |
+
+- 生成時間（host、1 組）: 0.2〜2.2ms、合計 15.9ms。実機は約 10 倍の見込みで最大でも約 20ms（未実測）。
+- 試聴: `build-host/out/audio/sample_set_NN_NAME.wav`（組ごと 4 秒）と `sample_sets_all.wav`（全組を 16 スライスずつ並べ、組の間 0.3 秒）、`sample_sets_report.txt`（スライスごとのピーク・RMS・明るさ）。`ctest sample_sets` が無音・NaN・決定性・PARTY の不変（従来出力と一致）・ドラムの減衰を検査。
+
+## 3. 表示テーマ 10 種（+5）
+
+`ThemeStyled.cpp`（5 テーマを 1 つのスタイル表で実装）。PIANO / GUITAR / GRID は全テーマ共通の `PlayViews.cpp` に色（`PlayPal`）だけ渡す。
+
+| テーマ | 方向性 | 背景 | ボタン/pad の形 | 文字 |
+|---|---|---|---|---|
+| VAPOR | 夕焼け | 12px の帯 27 本、縞の太陽、動く地面の格子 | 太い帯のベゼル、輪郭のネオン pad | 斜体 14 セグ＋ピンクの影 |
+| TERMINAL | 緑の CRT（黒地） | 走査線、流れる更新帯、ドット格子 | `[LABEL]`、`[01]`、選択は `>01<` | 5x7 のみ、ブロックカーソル |
+| PAPER | 紙と墨（明るい） | 薄い紙色、繊維 | 墨の線を 4fps で揺らす、赤は印鑑だけ | 線描きセグ |
+| AURORA | 暗い空の光 | 星と、スペクトルで揺れる光の帯 | 淡い光の弧 | 細線セグ＋光 |
+| CANDY | パステルの丸み（明るい） | ピンク地とやわらかい円 | 太いカプセル、影つきの飴の pad | 5x7 を拡大＋影 |
+
+- 描画の塗り面積（`perf_demo`、Kpix/フレーム。旧 KAOS は 272〜381）: 新 5 テーマの KAOS は 193〜267、PIANO / GUITAR / GRID は 239〜297。
+- 画像: scratchpad の `chaoswatch-more-ui/`（10 テーマ × 画面）と `chaoswatch-more-contact-all.png`・`chaoswatch-more-help-all.png`（HELP の実ページ 7 枚 × 10 テーマ）。本文の対比（コントラスト比）は主要な組で 4.3 以上。
+
+## 4. 起動直後は無音
+
+`seedPartyLoop()` は PARTY のループを用意するだけで再生しない（`partyWait`）。次のどれかで初めて鳴る: 画面を触る・パッド・鍵・弦・LOOP（REC / 再生）・GRID のセルや場面・GRID の録音。設定やモード切替・メニューでは鳴らない。ループの中身（4 つ打ち＋ベース、GRID の場面）は従来どおり。起動時の効果音は元々無い。`party_preset` / `play_modes` / `features` が検査。
+
+## 5. HELP（設定の先頭）
+
+設定 → HELP で、今のモードのページから開く。黄＝次のページ・青＝前のページ・画面の上半分＝前・下半分＝次・縁（ベゼル）か電源キー＝設定へ戻る。ページは KAOS / PADS / SAMPLE / PIANO / GUITAR / GRID / 設定の 7 枚、1 行 22 文字以内・拡大 2.4 倍の 5x7 文字（`HelpView.cpp`、全テーマで色だけ変わる）。
+
+## 6. GRID の重さと実機の [stat]
+
+利用者の実機の数字（#5 の版、ギター／ピアノ画面）: `fps 9.4 | render 59852us push 40543us max frame 106688us | underrun 25→35（数秒ごと）`。1 フレーム約 100ms、タッチは 1 フレームに 1 回読むので反応が最大 0.1 秒遅れる。host の時間は実機より桁違いに軽く使えないため、**描画のピクセル数**を実機に合わせて見る（描画 60ms÷当時の約 56 万 px ≒ 0.1µs/px）。
+
+原因と直し（host `build-host/perf_demo` で測定。NEON、塗り面積 Kpix/フレーム）:
+
+| 画面 | 直す前 | 直した後 | 内容 |
+|---|---|---|---|
+| GRID | 557 | 292 | 全画面の塗りが 2 回（テーマと `renderPlay`）→ 1 回。セルの枠は「外側を塗る＋内側を塗る」の 2 回塗りを「内側 1 回＋輪郭 2px（`drawRoundRect`）」に |
+| PIANO | 591 | 304 | 同上（鍵の枠も） |
+| GUITAR | 536 | 282 | 同上（コード行の枠） |
+| KAOS | 309 | 309 | 変更なし（比較用） |
+
+- 予測（0.1µs/px）: GRID / PIANO / GUITAR の描画 60ms → 約 30ms。**未実測**。
+- 音は GRID が重い原因ではない見込み: host で 1 ブロック（4ms 分）の時間は KAOS 4〜5µs・GRID（5 トラック演奏）10〜13µs・全部入り 23µs。止まっているクリップは回していない（`gridTick` は演奏中のセルだけ、レンダは `active` な声だけ）。ただし無音の声の control（exp / pow / tan）を毎チャンク回していたので、`silent()` の声は回さないようにした（`live`・ループ層）。
+- 実機の 1 フレームを短くする仕組み（`src/` に追加。**実機で確認が必要**）:
+  1. `DisplayHal::present()`: 16×16 のタイルごとにハッシュを取り、変わったタイルだけを `setClipRect` ＋ `pushSprite` で送る（60% 超が変わった時は全面）。`-DCW_FULL_PUSH=1` で従来の全面送りへ戻せる。
+  2. `GfxM5`: 描画中に 4ms ごとに `M5.update()` ＋ タッチ・キーの読み取り（`kDrawPollUs`）。1 フレーム 30〜60ms でもタッチの遅れは最大 4ms 程度。読み取りは UI タスクと同じスレッドなのでロックは要らない。
+  3. `AudioHal`: DMA を 4 本→6 本（遅延 16→24ms）。リフィル間隔の最大 `maxGap` を [stat] に追加。
+- 実機の確認手順: USB で `[stat]`（5 秒ごと）を見る。画面は GRID・ピアノ・ギター・KAOS で 30 秒ずつ。直す前の `render` / `push` / `fps` / `underrun` と比べる。新しい項目: `push ... (diff Xus, dirty tiles N/900)`（`diff` はハッシュの時間、`dirty tiles` は変わったタイル数）、`maxGap`（音の補充の最大間隔。DMA の遅延 24ms を超えると途切れる）。ビルドに `-DCW_FULL_PUSH=1` を足すと従来の全面送りと比べられる。部分送りが画面に欠けや縞を出したら `CW_FULL_PUSH` を 1 にして、描画だけの効果を見る。
+
+## 7. ピアノの当たり判定
+
+描いた鍵は 42px（約 4mm）幅で、指より狭かった。当たり判定を見直した: 2 段の間の 8px の死角をなくす（境は y=210）・端の鍵は丸い画面の縁まで伸ばす・黒鍵は描画より左右 4px・下に 8px 広くして優先・上は y=60、下は y=362 まで（縦いっぱい）・鍵は 3 時 / 9 時のベゼルボタンより半径 212 まで優先（ベゼルは 205 から）。設定に PIANO SZ を追加: BIG（既定・5+5 鍵＝約 1.6 オクターブ・58px）/ HUGE（4+4 鍵・72px）/ FULL（7+7 鍵・従来）。
+
+host `ctest piano_hit`: 狙った鍵の描画上の点に指を置き、検出点が最大 E px ずれる（E＝接触半径 4mm=42px / 5mm=52px、パネルは 1.75 インチ丸型 466px で約 10.5px/mm と仮定）として:
+
+| 配置 | E | 狙った鍵 | 別の鍵 | どの鍵にも当たらない | 何かの鍵に当たる |
+|---|---|---|---|---|---|
+| FULL 従来 | 4mm | 34.9% | 49.2% | 15.9% | 84.1% |
+| FULL 新 | 4mm | 43.7% | 56.1% | 0.2% | 99.8% |
+| BIG 新（既定） | 4mm | 56.3% | 43.5% | 0.2% | 99.8% |
+| HUGE 新 | 4mm | 66.1% | 33.7% | 0.2% | 99.8% |
+| FULL 従来 | 5mm | 24.6% | 54.2% | 21.2% | 78.8% |
+| FULL 新 | 5mm | 36.3% | 63.0% | 0.7% | 99.3% |
+| BIG 新（既定） | 5mm | 47.8% | 51.6% | 0.6% | 99.4% |
+| HUGE 新 | 5mm | 57.7% | 41.7% | 0.6% | 99.4% |
+
+「別の鍵」が多いのは、鍵（4〜7mm）が指の誤差（4〜5mm）と同じ程度の大きさだからで、鍵そのものを大きくする BIG / HUGE が効く。ピアノの和音は CHORD ボタンのまま。保存の PIANO SZ は V4 の末尾（0=BIG、1=FULL、2=HUGE）。
+
+## 8. 設定の保存（V4）
+
+`Settings4 = Settings3 + pianoSz + samplePreset`（末尾追加・magic 0xC0DE0105・40 バイト）。V1〜V3 の保存はそのまま読める（PIANO SZ は BIG、SMP SET は PARTY）。`ctest features` が V3 の読み込みと V4 の往復を検査。
+
+## 9. 調べた出典（閲覧と検索のみ。導入・取得・コードの取り込みはしていない）
+
+確認できた物だけ。**確認できなかった点**: Apple HIG の watchOS 固有サイズ・Material の 48dp・Wear OS のコントラスト比と最小文字サイズは公式ページから直接は確認できなかった。MIT Touch Lab の指先の寸法（8〜10mm / 10〜14mm）は二次資料のみで、資料により値が食い違う（16〜20mm と書く物もある）。Sound on Sound のクラップとハイハットの回は取得できず、クラップの「ずらしたノイズバースト」は基礎知識。モーダルの比（自由棒 1:2.76:5.40:8.93、マリンバ 1:4:10）の出典は見つからず、基礎知識として使った。
+
+- 方式: FM（比と指数）https://en.wikipedia.org/wiki/Frequency_modulation_synthesis ・ ウェーブテーブル https://en.wikipedia.org/wiki/Wavetable_synthesis ・ Karplus-Strong https://en.wikipedia.org/wiki/Karplus%E2%80%93Strong_string_synthesis ・ フォルマント https://en.wikipedia.org/wiki/Formant ・ ハードシンク https://en.wikipedia.org/wiki/Oscillator_sync ・ グラニュラー https://en.wikipedia.org/wiki/Granular_synthesis
+- ドラム合成（Gordon Reid, Sound on Sound "Synth Secrets" 系）: バスドラ https://www.soundonsound.com/techniques/synthesizing-drums-bass-drum ・ スネア https://www.soundonsound.com/techniques/practical-snare-drum-synthesis ・ シンバル https://www.soundonsound.com/techniques/practical-cymbal-synthesis ・ カウベル/クラベス https://www.soundonsound.com/techniques/synthesizing-cowbells-claves
+- 音色の分類の考え方: General MIDI（16 ファミリー） https://en.wikipedia.org/wiki/General_MIDI （分類は「役割」を主軸、「発音原理」を副にした）
+- チップ系: https://www.nesdev.org/wiki/APU_Pulse ・ https://www.nesdev.org/wiki/APU_Triangle ・ https://www.nesdev.org/wiki/APU_Noise ・ バイトビート http://countercomplex.blogspot.com/2011/10/algorithmic-symphonies-from-one-line-of.html ・ https://en.wikipedia.org/wiki/Bytebeat
+- 丸い小さな画面・触る大きさ: https://developer.apple.com/design/tips （44pt・文字 11pt）・ https://www.w3.org/WAI/WCAG21/Understanding/target-size.html ・ https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html ・ https://www.nngroup.com/articles/touch-target-size/ （1cm 角・約 2mm の間隔・見た目と当たりの非対称）・ https://developer.android.com/design/ui/wear/guides/foundations/adaptive-design （余白は割合・小さい丸画面から設計）・ https://en.wikipedia.org/wiki/AMOLED ・ https://en.wikipedia.org/wiki/Fitts%27s_law

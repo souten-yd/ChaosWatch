@@ -24,7 +24,9 @@ class AudioHal {
   uint32_t blocks() const { return blocks_.load(std::memory_order_relaxed); }
   uint32_t underruns() const { return underruns_.load(std::memory_order_relaxed); }
   uint32_t maxRenderUs() const { return maxRenderUs_.load(std::memory_order_relaxed); }
-  void resetMaxRender() { maxRenderUs_.store(0, std::memory_order_relaxed); }
+  // longest time between two refills (the queue holds ~8 ms + the DMA ring: a gap beyond that underruns)
+  uint32_t maxGapUs() const { return maxGapUs_.load(std::memory_order_relaxed); }
+  void resetMaxRender() { maxRenderUs_.store(0, std::memory_order_relaxed); maxGapUs_.store(0, std::memory_order_relaxed); }
 
  private:
   static void taskEntry(void* arg);
@@ -39,6 +41,7 @@ class AudioHal {
   std::atomic<uint32_t> blocks_{0};
   std::atomic<uint32_t> underruns_{0};
   std::atomic<uint32_t> maxRenderUs_{0};
+  std::atomic<uint32_t> maxGapUs_{0};
 };
 
 }  // namespace cwhal

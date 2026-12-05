@@ -128,3 +128,11 @@ except GRID recording, which uses it as the XY instrument (yellow tap in GRID = 
   speaker queue (2 blocks) -> I2S DMA ring. Changes: `kBlock` 256 -> 128 (4 ms), DMA ring 8 -> 4 buffers (16 ms), the touch panel is read every
   4 ms while the UI task waits for the next frame and once more after the render (before the panel transfer), no haptic I2C writes on a key press.
   `host/latency.cpp` prints the engine side (first audible sample < 0.1 ms: the attack was never the problem).
+
+## v0.3 の追加（音源 36・サンプルの組 20・テーマ 10・HELP・無音起動・描画の軽量化・ピアノの当たり）
+
+設計と測定は [LIBRARY.md](LIBRARY.md)。要点:
+- 音源は `Programs.h` の表の末尾追加（番号の互換）。SAMPLE モードは `kSampleSynthProg`（15）を使う。
+- サンプルの組は 2 枚のバッファの片方で合成して差し替える（`Engine::setSamplePreset`、UI タスク側）。
+- `renderPlay` は画面を塗らない（呼ぶ側のテーマが塗る）。`Gfx::drawRoundRect` で枠を輪郭だけにした。
+- 実機: タイル差分の送り・描画中のタッチ読み取り・DMA 6 本（`src/hal/`）。実機の確認が要る。

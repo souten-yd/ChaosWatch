@@ -6,7 +6,7 @@ usage: ui_previews.py <path/to/ui_preview> <outdir> [stills|anim|sheet|all]
 import glob, os, subprocess, sys, tempfile, shutil
 from PIL import Image
 
-THEMES = ["segment", "calc", "gamewatch", "neon", "blueprint"]
+THEMES = ["segment", "calc", "gamewatch", "neon", "blueprint", "vapor", "terminal", "paper", "aurora", "candy"]
 SHEET_COLS = ["kaos", "pads", "sample", "menu", "rec", "fx", "toast", "kaos_stepped"]
 
 def main():

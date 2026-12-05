@@ -41,7 +41,13 @@ static uint32_t g_fpsWindowStart = 0;
 static float g_fps = 0;
 static uint32_t g_lastFrameMs = 0;
 static uint32_t g_nextLogMs = 0;
-static uint32_t g_maxFrameUs = 0, g_sumRenderUs = 0, g_sumPushUs = 0;
+static uint32_t g_maxFrameUs = 0, g_sumRenderUs = 0, g_sumPushUs = 0, g_sumDiffUs = 0, g_sumDirty = 0;
+
+// Called from inside renderUi() (through GfxM5) on the UI task: same thread as App, so no locking is needed.
+static void pollWhileDrawing(void*) {
+  M5.update();
+  g_input.pollFast(g_app);
+}
 
 void setup() {
 #ifdef CW_LAUNCHER
@@ -75,6 +81,8 @@ void setup() {
   g_app.init(&g_engine, &g_platform);  // App may loadSettings() / configure the engine here
   g_input.begin(g_display.originX(), g_display.originY());
   g_audio.begin(&g_engine);            // start streaming last, once the engine is configured
+  // read touch / keys also while a frame is being drawn (a frame takes tens of ms)
+  g_display.gfx().setPollHook(&pollWhileDrawing, nullptr, kDrawPollUs);
 
   g_fpsWindowStart = g_lastFrameMs = millis();
   g_nextLogMs = g_fpsWindowStart + kLogPeriodMs;
@@ -116,6 +124,7 @@ void loop() {
   g_app.setFps(g_fps);
   g_app.update(now);
   uint32_t tr = micros();
+  g_display.gfx().beginFrame();
   cw::renderUi(g_display.gfx(), g_app.model());
   uint32_t renderUs = micros() - tr;
   // sound before pixels: read the touch again after the (long) render, before the panel transfer
@@ -128,6 +137,8 @@ void loop() {
   if (frameUs > g_maxFrameUs) g_maxFrameUs = frameUs;
   g_sumRenderUs += renderUs;
   g_sumPushUs += g_display.lastPushUs();
+  g_sumDiffUs += g_display.lastDiffUs();
+  g_sumDirty += (uint32_t)g_display.lastDirtyTiles();
   ++g_frames;
 
   uint32_t win = now - g_fpsWindowStart;
@@ -136,17 +147,18 @@ void loop() {
     if ((int32_t)(now - g_nextLogMs) >= 0) {
       g_nextLogMs = now + kLogPeriodMs;
       Serial.printf(
-          "[stat] fps %.1f | render %lu us push %lu us max frame %lu us | audio blk %lu underrun %lu "
-          "maxRender %lu us | heap %u (min %u) int-dma %u | psram %u\n",
+          "[stat] fps %.1f | render %lu us push %lu us (diff %lu us, dirty tiles %lu/%d) max frame %lu us | audio blk %lu "
+          "underrun %lu maxRender %lu us maxGap %lu us | heap %u (min %u) int-dma %u | psram %u\n",
           g_fps, (unsigned long)(g_sumRenderUs / g_frames), (unsigned long)(g_sumPushUs / g_frames),
+          (unsigned long)(g_sumDiffUs / g_frames), (unsigned long)(g_sumDirty / g_frames), 30 * 30,
           (unsigned long)g_maxFrameUs, (unsigned long)g_audio.blocks(), (unsigned long)g_audio.underruns(),
-          (unsigned long)g_audio.maxRenderUs(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
+          (unsigned long)g_audio.maxRenderUs(), (unsigned long)g_audio.maxGapUs(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
           (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), (unsigned)ESP.getFreePsram());
       g_maxFrameUs = 0;
       g_audio.resetMaxRender();
     }
     g_frames = 0;
-    g_sumRenderUs = g_sumPushUs = 0;
+    g_sumRenderUs = g_sumPushUs = g_sumDiffUs = g_sumDirty = 0;
     g_fpsWindowStart = now;
   }
 }

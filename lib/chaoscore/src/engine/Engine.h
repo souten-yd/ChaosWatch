@@ -75,6 +75,12 @@ class Engine {
   void setSpace(float s);                 // 0..1 delay feedback/return (0.5 = classic sound)
   // Built-in synthesized sample used when nothing was recorded (owned by the engine).
   const int16_t* defaultSample(int& samples, int& sampleRate) const;
+  // Which synthesized set the built-in sample is (0 = PARTY kit). Builds the set on the calling (UI) task, a few
+  // ten ms on the host, and switches the audio task to it; call only while no recording is in use.
+  void setSamplePreset(int preset);
+  int samplePresetIndex() const;
+  static int numSamplePresets();
+  static const char* samplePresetName(int preset);
 
   // ---- PIANO ----
   void keyOn(int note, float velocity, int timbre);  // timbre 0 EPIANO 1 GRAND 2 ORGAN

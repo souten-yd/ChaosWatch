@@ -32,14 +32,25 @@ constexpr int kMenuRows = 5, kMenuRowH = 56;
 int ringButtonAt(int px, int py);
 // PADS mode: pad index 0..15 under pixel, -1 none.
 int padAt(int px, int py);
-// ---- PIANO: 2 rows of 7 white keys (row 0 = lower octave at the bottom, row 1 = upper octave) ----
+// ---- PIANO: 2 rows of white keys (row 0 = lower pitches at the bottom, row 1 = higher) ----
+// Three sizes (the finger is wider than a key of the old layout: 42 px = 4 mm):
+//   BIG  (0, default)  5 + 5 white keys, C..E of the next octave = 1.5 octaves, keys 58 px (5.5 mm)
+//   FULL (1)           7 + 7 white keys, 2 octaves, keys 42 px (4 mm) - the original layout
+//   HUGE (2)           4 + 4 white keys, C..C, keys 72 px (6.9 mm)
+// pianoKeyRect() is what is drawn; the touch test pianoKeyAt() is deliberately MORE generous (see UiLayout.cpp):
+// no dead band between the rows, the outermost keys stretch to the edge of the face, black keys are wider and
+// win, and keys win over the 3 / 9 o'clock bezel buttons up to kPianoReach.
+constexpr int kPianoBig = 0, kPianoFull = 1, kPianoHuge = 2, kPianoSizes = 3;
 constexpr int kPianoX0 = 86, kPianoWW = 42, kPianoWH = 106, kPianoBW = 26, kPianoBH = 64;
 constexpr int kPianoRowY[2] = {214, 100};
-// semitone (0..23) above the base C under the pixel, -1 none
-int pianoKeyAt(int px, int py);
-// key rectangle: semitone 0..23 -> x,y,w,h
-void pianoKeyRect(int semi, int& x, int& y, int& w, int& h);
+constexpr int kPianoReach = 212;  // keys are playable up to this radius (the bezel buttons start at kRingInner)
+// semitone above the base C (0..23) under the pixel, -1 none
+int pianoKeyAt(int px, int py, int size = kPianoFull);
+// key rectangle (as drawn): semitone -> x,y,w,h
+void pianoKeyRect(int semi, int& x, int& y, int& w, int& h, int size = kPianoFull);
 inline bool pianoIsBlack(int semi) { int s = semi % 12; return s == 1 || s == 3 || s == 6 || s == 8 || s == 10; }
+// does this layout have the key? (BIG / HUGE leave the top ones out)
+bool pianoKeyExists(int semi, int size);
 
 // ---- GUITAR: left half = chord band (8 rows, top to bottom), right half = 6 strings ----
 constexpr int kGtrSplitX = 236;                    // x of the divider

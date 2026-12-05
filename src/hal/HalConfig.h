@@ -9,6 +9,10 @@ constexpr int kCanvasW = 466;           // UI canvas (round AMOLED visible area)
 constexpr int kCanvasH = 466;
 constexpr uint8_t kBrightness = 150;    // 0..255; AMOLED, mostly-black UI -> moderate is plenty
 constexpr uint32_t kMinFrameMs = 16;    // cap at ~60 fps (leave CPU / I2C time to others)
+constexpr uint32_t kDrawPollUs = 4000;  // touch / keys are read at least this often WHILE a frame is being drawn
+#ifndef CW_FULL_PUSH
+#define CW_FULL_PUSH 0                  // 1 = push the whole canvas every frame (the pre-0.2 behaviour)
+#endif
 
 // ---- audio out ----
 constexpr int kAudioBuffers = 3;        // rotating render buffers (>= 3, see AudioHal.cpp)
@@ -21,7 +25,7 @@ constexpr uint8_t kAudioTaskPriority = 19;    // our engine.render() task (core 
 constexpr int kAudioTaskCore = 0;
 constexpr uint32_t kAudioTaskStack = 6144;
 constexpr size_t kSpeakerDmaBufLen = 128;     // frames per I2S DMA buffer
-constexpr size_t kSpeakerDmaBufCount = 4;     // 4 x 128 / 32 kHz = 16 ms DMA latency (was 8 = 32 ms)
+constexpr size_t kSpeakerDmaBufCount = 6;     // 6 x 128 / 32 kHz = 24 ms DMA latency (8 = 32 ms was smooth, 4 = 16 ms underran on busy frames)
 constexpr uint32_t kInputPollMs = 4;          // touch is read every 4 ms while waiting for the next frame
 
 // ---- mic ----

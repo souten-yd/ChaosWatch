@@ -93,6 +93,7 @@ void AudioHal::run() {
                                     ? pdMS_TO_TICKS((1000 * cw::kBlock) / cw::kSampleRate)
                                     : 1;
   int idx = 0;
+  uint32_t lastFillUs = micros();
   TickType_t lastWake = xTaskGetTickCount();
 
   for (;;) {
@@ -121,6 +122,11 @@ void AudioHal::run() {
     }
 
     uint32_t t0 = micros();
+    if (n > 4) {
+      uint32_t gap = t0 - lastFillUs;
+      if (gap > maxGapUs_.load(std::memory_order_relaxed)) maxGapUs_.store(gap, std::memory_order_relaxed);
+    }
+    lastFillUs = t0;
     engine_->render(buf_[idx], cw::kBlock);
     uint32_t dt = micros() - t0;
     if (dt > maxRenderUs_.load(std::memory_order_relaxed)) maxRenderUs_.store(dt, std::memory_order_relaxed);

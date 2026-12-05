@@ -41,6 +41,8 @@ class Gfx {
   virtual void fillRect(int x, int y, int w, int h, uint16_t c) = 0;
   virtual void drawRect(int x, int y, int w, int h, uint16_t c) = 0;
   virtual void fillRoundRect(int x, int y, int w, int h, int r, uint16_t c) = 0;
+  // 1 px outline of a rounded rectangle (cheap: only the perimeter is written). Default = square outline.
+  virtual void drawRoundRect(int x, int y, int w, int h, int r, uint16_t c) { (void)r; drawRect(x, y, w, h, c); }
   virtual void drawCircle(int x, int y, int r, uint16_t c) = 0;
   virtual void fillCircle(int x, int y, int r, uint16_t c) = 0;
   virtual void fillTriangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c) = 0;
