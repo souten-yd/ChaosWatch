@@ -49,7 +49,7 @@ pio run -e m5stack-stopwatch -t upload      # PlatformIO
 
 ### ランチャーから入れる（ControlDeck StopWatch ランチャー）
 
-時計に最小ランチャー（設計: souten-yd/ControlDeckWatchCompanion の `docs/launcher-design.md`）が入っている場合、ChaosWatch はランチャーのアプリ面（3MB）へ入れて起動できます。
+時計に最小ランチャー（設計: souten-yd/ControlDeckWatchCompanion の `docs/launcher-design.md`）が入っている場合、ChaosWatch はランチャーのアプリ面（4MB）へ入れて起動できます。
 
 - env `m5stack-stopwatch-launcher`（区画表 `partitions/launcher_16MB.csv`・`-DCW_LAUNCHER=1`）でビルドします。単体で書き込む従来の `m5stack-stopwatch` は変わりません。
 - **この env から `-t upload` しないでください**（`boot_app0` を 0xe000 へ書き nvs を壊します）。
