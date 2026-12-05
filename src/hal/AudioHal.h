@@ -1,0 +1,44 @@
+// ChaosWatch - audio streaming task: Engine::render() -> M5.Speaker.playRaw().
+#pragma once
+#include <Arduino.h>
+#include <atomic>
+#include "engine/Engine.h"
+#include "HalConfig.h"
+
+namespace cwhal {
+
+class AudioHal {
+ public:
+  // Configures M5.Speaker (rate, DMA, task prio/core), starts it and the render task.
+  bool begin(cw::Engine* engine);
+
+  // Mute = stop feeding the speaker while still calling engine.render() in real time (the
+  // sequencer clock keeps running and the engine's command queue keeps draining), output is
+  // discarded. Blocks until the audio task has acknowledged; after mute(true) returns the
+  // task is guaranteed not to touch M5.Speaker, so the caller may end()/begin() it.
+  // Call from any task except the audio task.
+  bool mute(bool on, uint32_t timeoutMs = 300);
+  bool muted() const { return muteReq_.load(); }
+
+  // Stats (approximate, for logging).
+  uint32_t blocks() const { return blocks_.load(std::memory_order_relaxed); }
+  uint32_t underruns() const { return underruns_.load(std::memory_order_relaxed); }
+  uint32_t maxRenderUs() const { return maxRenderUs_.load(std::memory_order_relaxed); }
+  void resetMaxRender() { maxRenderUs_.store(0, std::memory_order_relaxed); }
+
+ private:
+  static void taskEntry(void* arg);
+  static void onSpeakerRelease(void* args, const void* data, uint8_t channel);
+  void run();
+
+  cw::Engine* engine_ = nullptr;
+  TaskHandle_t task_ = nullptr;
+  int16_t* buf_[kAudioBuffers] = {};
+  std::atomic<bool> muteReq_{false};
+  std::atomic<bool> muteAck_{false};
+  std::atomic<uint32_t> blocks_{0};
+  std::atomic<uint32_t> underruns_{0};
+  std::atomic<uint32_t> maxRenderUs_{0};
+};
+
+}  // namespace cwhal

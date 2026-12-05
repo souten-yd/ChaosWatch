@@ -1,0 +1,73 @@
+# ChaosWatch CW-01
+
+**A pocket touch-synth, drum machine and micro-sampler for the M5Stack StopWatch.**
+
+Touch the round AMOLED face to play notes that are always in key, tap the bezel to loop and arpeggiate,
+switch the face into 16 drum pads, or hold a key to sample the room through the built-in mic and play it back
+melodically, granularly or sliced across the pads. Five display themes — from colorful segment-LCD to
+desk-calculator to retro handheld LCD — each with silky-smooth or deliberately choppy motion.
+
+![All themes](docs/media/contact_sheet.png)
+
+<img src="docs/media/anim_segment_smooth.gif" width="300"> <img src="docs/media/anim_gamewatch_stepped.gif" width="300">
+
+> Inspired by X-Y touch-pad phrase synthesizers, calculator-style pocket samplers and 1980s segment-LCD
+> handhelds. All sounds are synthesized, all graphics are original — no third-party samples, logos or characters.
+
+## Features
+
+| | |
+|---|---|
+| **KAOS mode** | X = pitch quantized to scale (16 scales, any key, 1–4 octaves), Y = timbre. 16 programs: SAWLEAD, ACID, SQRBASS, FMBELL, SUPRSAW, WOBBLE, CHIP, PLUCK, VOX, PWMPAD, RINGMOD, GLITCH, NOISE, ORGAN, DRUMKAOS (X picks a groove), MICSYNTH |
+| **Gate arpeggiator** | 8 tempo-synced patterns, one per program family |
+| **Gesture loop** | 1-bar loop recorder with 4 overdub layers; each layer keeps its own sound and keeps playing across modes |
+| **PADS mode** | 16 pads, 5 kits (ANALOG, HOUSE, CHIP, METAL, MIC = your sample sliced ×16), 16-step sequencer with quantized live record, FILL note-repeat |
+| **SAMPLE mode** | Hold the blue key to sample up to 6 s. Play it as MELODY, GRAIN, REVERSE, STUTTER, SCRUB, LOFI, CHORD or OCTAVE |
+| **Punch-in FX** | Hold the yellow key and drag: FILTER, STUTTER, CRUSH, TAPESTOP, DELAY, REVERSE, PITCH, GATE |
+| **Tilt** | Optional IMU control of filter + vibrato |
+| **Display** | Themes SEGMENT / CALC / GAMEWATCH / NEON / BLUEPRINT × motion SMOOTH / STEPPED, animated original mascots, beat-reactive visuals |
+
+## Controls
+
+| Input | Action |
+|---|---|
+| Touch the face | Play (XY pad or drum pads) |
+| Bezel ring 12/3/6/9 o'clock | KAOS & SAMPLE: LOOP / ARP / HOLD / CLEAR — PADS: PLAY / REC / CLEAR / FILL |
+| Yellow tap | Next program / kit |
+| Yellow hold + drag | Punch-in FX |
+| Blue tap | Next mode (KAOS → PADS → SAMPLE) |
+| Blue hold | Record from the mic until released |
+| Yellow + Blue | Settings: THEME, MOTION, SCALE, KEY, OCTAVE, BPM, FX, TILT, VOLUME |
+
+## Build & flash
+
+See [docs/HARDWARE.md](docs/HARDWARE.md) for details.
+
+```bash
+pio run -e m5stack-stopwatch -t upload      # PlatformIO
+```
+
+## Host simulator
+
+The audio engine, controller and UI are portable C++ and run on a PC. The simulator renders the exact
+device UI to PNG/MP4 and the audio to WAV.
+
+```bash
+cmake -S host -B build-host && cmake --build build-host -j
+ctest --test-dir build-host --output-on-failure
+cd host && ../build-host/app_sim --out out/demo.mp4          # full tour with sound
+../build-host/app_sim --theme 3 --motion 0 --script short --out out/neon.mp4
+```
+
+## Repository layout
+
+```
+lib/chaoscore/src/   portable core: engine/ (DSP), app/ (controller), ui/ (renderer + themes), gfx/Gfx.h
+src/                 device glue for M5Unified: display canvas, audio task, mic, keys, IMU, haptics
+host/                simulator, engine tests, screenshot tools
+docs/                RESEARCH.md, DESIGN.md, HARDWARE.md
+```
+
+## License
+
+MIT

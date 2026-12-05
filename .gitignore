@@ -1,0 +1,5 @@
+.pio/
+build*/
+host/out/
+*.ppm
+.vscode/

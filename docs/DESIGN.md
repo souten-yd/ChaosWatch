@@ -1,0 +1,86 @@
+# ChaosWatch CW-01 — Design
+
+A pocket touch synthesizer / drum machine / micro-sampler for the
+**M5Stack StopWatch (C152)**: ESP32-S3R8, 1.75" round 466×466 AMOLED (CO5300, QSPI),
+CST820B touch, ES8311 codec + MEMS mic + 1 W speaker, BMI270 IMU, vibration motor,
+two keys (KEYA yellow / KEYB blue), 450 mAh battery.
+
+## 1. Concept
+
+| Inspiration | What we take | What we change for a round watch |
+|---|---|---|
+| X-Y touch-pad phrase synth | X = pitch quantized to a scale, Y = timbre; gate arpeggiator; gesture loop with overdub | The whole round face is the pad; the bezel ring holds 4 soft buttons |
+| Calculator-style pocket sampler / groovebox | Built-in mic sampling, 16 pads, 16-step live-record sequencer, punch-in FX, "melodic vs. drum" use of one sample | Pads are arranged as 2 rings × 8 sectors; FX is "hold yellow key + drag" |
+| Segment-LCD handhelds | Pre-drawn segments that are only ON/OFF, ghosted unlit segments, frame-stepped animation | Rendered on AMOLED with true black, color, and an optional *STEPPED* motion mode |
+
+Hardware facts that drive the design:
+
+* **Mic and speaker cannot run at the same time** (codec is used half-duplex by M5Unified). Sampling
+  therefore mutes output for the recording window — like pressing REC on a pocket sampler.
+* AMOLED: true black costs no power → dark themes are cheap; full-screen white is expensive.
+* 8 MB PSRAM → a full 466×466 RGB565 frame buffer (434 KB) + up to ~8 s of 24 kHz sample memory.
+* Single-touch panel → no multi-touch chords; second "finger" is the yellow key (FX) or the ring buttons.
+
+## 2. Controls
+
+| Input | Action |
+|---|---|
+| Touch face (r < 205 px) | Play: KAOS / SAMPLE = XY pad, PADS = 16 pads |
+| Ring buttons (r ≥ 205 px, 12/3/6/9 o'clock) | Mode dependent soft keys (see below) |
+| **Yellow tap** | Next program / kit → big timbre change |
+| **Yellow hold** | Punch-in FX: while held, dragging on the face controls the FX (X/Y) |
+| **Blue tap** | Next mode: KAOS → PADS → SAMPLE |
+| **Blue hold** | Sample from the mic until release (max 6 s) |
+| **Yellow + Blue** | Settings menu (theme, motion, scale, key, octaves, BPM, FX type, tilt, volume) |
+| Tilt (IMU, optional) | Extra filter / vibrato modulation |
+
+Ring buttons per mode:
+
+| Mode | 12 o'clock | 3 o'clock | 6 o'clock | 9 o'clock |
+|---|---|---|---|---|
+| KAOS | LOOP (rec → overdub) | ARP | HOLD | CLEAR loop |
+| PADS | PLAY/STOP | REC (live record) | CLEAR pattern | FILL (note repeat) |
+| SAMPLE | LOOP | ARP | HOLD | CLEAR loop |
+
+## 3. Software architecture
+
+```
+lib/chaoscore/src/        (portable C++, builds on device AND host)
+  gfx/Gfx.h               drawing interface (M5GFX semantics)
+  engine/Engine.*         audio engine, lock-free command queue, render()
+  app/App.*               controller: keys/touch/IMU -> engine, builds UiModel
+  app/UiModel.h           snapshot the UI draws
+  app/Platform.h          services the App needs from the HAL
+  ui/Ui.h, ui/*.cpp       renderer + themes + hit-tests (layout)
+src/                      device-only (Arduino / M5Unified)
+  main.cpp, hal/*         display canvas, audio streaming task, mic, keys, IMU, haptics
+host/                     simulator: SoftGfx rasterizer, PNG/GIF screenshots, WAV renders
+```
+
+Tasks on the device:
+
+* **Audio task** (core 0, high prio): `engine.render(buf, 256)` → `M5.Speaker.playRaw()` with 3
+  rotating buffers, refilling whenever fewer than 2 are queued. 32 kHz mono int16.
+* **UI task** (core 1): read touch/keys/IMU → `App` → `renderUi()` into a PSRAM `M5Canvas` →
+  `pushSprite`. Target 40–60 fps; *STEPPED* motion quantizes animation time to ~8 fps on purpose.
+
+## 4. Audio engine
+
+* KAOS programs (16): leads, basses, pads, FM bells, acid, wobble, chip, supersaw, formant, pluck,
+  noise sweep, ring-mod, bit-glitch, drum-loop KAOS (X selects pattern, Y filter), and MIC (the
+  recorded sample played melodically).
+* PADS kits: synthesized drums (808-ish, 909-ish, chip, metal) + MIC kit (the recorded sample
+  sliced into 16 pieces).
+* SAMPLE programs: melodic repitch, granular (Y = grain position), reverse, stutter, etc.
+* Scales: chromatic, major, minor, pentatonics, blues, dorian, phrygian, lydian, mixolydian, harmonic
+  minor, whole-tone, japanese (in-sen, hirajoshi, ryukyu), arabic, etc.; key C..B; 1–4 octaves.
+* Gate arpeggiator synced to BPM; gesture loop recorder (1 bar ×4 layers overdub).
+* Punch-in FX: filter sweep, stutter/retrigger, bit-crush, tape-stop, delay, reverse-grain, pitch.
+
+## 5. Display
+
+Themes (menu → THEME): `SEGMENT`, `CALC`, `GAMEWATCH`, `NEON`, `BLUEPRINT`.
+Motion (menu → MOTION): `SMOOTH` (interpolated, trails, easing at full frame rate) or
+`STEPPED` (deliberately choppy, segment-LCD style).
+All pictograms and mascots are original drawings made from primitives — no third-party logos or
+characters are reproduced.

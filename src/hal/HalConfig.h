@@ -1,0 +1,54 @@
+// ChaosWatch - device HAL tuning constants (M5Stack StopWatch, ESP32-S3).
+#pragma once
+#include <stdint.h>
+
+namespace cwhal {
+
+// ---- display ----
+constexpr int kCanvasW = 466;           // UI canvas (round AMOLED visible area)
+constexpr int kCanvasH = 466;
+constexpr uint8_t kBrightness = 150;    // 0..255; AMOLED, mostly-black UI -> moderate is plenty
+constexpr uint32_t kMinFrameMs = 16;    // cap at ~60 fps (leave CPU / I2C time to others)
+
+// ---- audio out ----
+constexpr int kAudioBuffers = 3;        // rotating render buffers (>= 3, see AudioHal.cpp)
+// Speaker master volume. M5Unified's gain is magnification * (master/255)^2 * ch/255 and the
+// StopWatch preset uses magnification 4, so 128 == unity gain for full-scale int16. The user
+// volume is applied inside the engine (Engine::setMasterVolume).
+constexpr uint8_t kSpeakerMasterVolume = 128;
+constexpr uint8_t kSpeakerTaskPriority = 20;  // M5Unified spk_task (core 0)
+constexpr uint8_t kAudioTaskPriority = 19;    // our engine.render() task (core 0)
+constexpr int kAudioTaskCore = 0;
+constexpr uint32_t kAudioTaskStack = 6144;
+constexpr size_t kSpeakerDmaBufLen = 128;     // frames per I2S DMA buffer
+constexpr size_t kSpeakerDmaBufCount = 8;     // 8 x 128 / 32 kHz = 32 ms DMA latency
+
+// ---- mic ----
+constexpr uint32_t kMicSampleRate = 24000;
+constexpr float kMicMaxSeconds = 6.0f;        // single PSRAM buffer sized for this
+constexpr size_t kMicChunk = 1200;            // samples per Mic.record() request (50 ms)
+constexpr uint8_t kMicTaskPriority = 20;      // M5Unified mic_task (core 0)
+constexpr uint32_t kMicWorkerStack = 4096;    // our codec-switch / queueing task (core 1)
+constexpr uint8_t kMicWorkerPriority = 3;
+// The ES8311 delivers digital zeros for up to ~1 s after its analog stage powers up
+// (see M5Unified Mic_Class.hpp). Leading samples with |s| <= this are trimmed.
+constexpr int kMicTrimThreshold = 2;
+constexpr float kMicTrimMaxSeconds = 1.5f;
+
+// ---- input ----
+constexpr uint32_t kImuPeriodMs = 50;         // 20 Hz tilt
+constexpr float kTiltLowpass = 0.35f;         // per 50 ms step
+constexpr uint32_t kBatteryPeriodMs = 5000;
+constexpr uint32_t kLogPeriodMs = 5000;
+
+}  // namespace cwhal
+
+// IMU -> screen tilt mapping. The BMI270 mounting orientation relative to the panel is not
+// documented; adjust on hardware so that tilting the right edge down gives +x and tilting the
+// bottom edge down gives +y. ax/ay/az are in g.
+#ifndef CW_TILT_X
+#define CW_TILT_X(ax, ay, az) (ax)
+#endif
+#ifndef CW_TILT_Y
+#define CW_TILT_Y(ax, ay, az) (-(ay))
+#endif

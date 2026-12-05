@@ -1,0 +1,14 @@
+{
+  "name": "chaoscore",
+  "version": "0.1.0",
+  "description": "ChaosWatch portable core: audio engine, app controller, UI renderer (no Arduino dependencies).",
+  "keywords": "synth, sampler, audio, ui",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "srcDir": "src",
+    "includeDir": "src",
+    "flags": ["-O2", "-std=gnu++17"],
+    "unflags": ["-Os", "-std=gnu++2b", "-std=gnu++20", "-std=gnu++11"]
+  }
+}
