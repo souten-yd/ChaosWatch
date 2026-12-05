@@ -29,9 +29,15 @@ inline uint16_t blend565(uint16_t a, uint16_t b, uint8_t t) {
   return (uint16_t)((r << 11) | (g << 5) | bl);
 }
 
+// Which part of the picture is being drawn (for the device's per-section timing in [stat]; no effect on pixels).
+enum GfxSection : int { SEC_CONTENT = 0, SEC_TEXT, SEC_RING, SEC_PLAY, SEC_COUNT };
+
 class Gfx {
  public:
   virtual ~Gfx() {}
+  // Enter a section, returns the previous one (use SectionScope).
+  int section(int id) { int o = sec_; sec_ = id; if (o != id) onSection(o, id); return o; }
+  virtual void onSection(int from, int to) { (void)from; (void)to; }
   virtual int width() const = 0;
   virtual int height() const = 0;
 
@@ -47,6 +53,15 @@ class Gfx {
   virtual void fillCircle(int x, int y, int r, uint16_t c) = 0;
   virtual void fillTriangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c) = 0;
   virtual void fillArc(int x, int y, int r0, int r1, float a0, float a1, uint16_t c) = 0;
+
+ protected:
+  int sec_ = SEC_CONTENT;
+};
+
+struct SectionScope {
+  Gfx& g; int prev;
+  SectionScope(Gfx& g_, int id) : g(g_), prev(g_.section(id)) {}
+  ~SectionScope() { g.section(prev); }
 };
 
 }  // namespace cw

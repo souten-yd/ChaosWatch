@@ -20,15 +20,13 @@ class DisplayHal {
   uint32_t lastPushUs() const { return pushUs_; }
   // Partial push statistics of the last frame: tiles that changed (of kTilesX*kTilesY), time spent comparing.
   int lastDirtyTiles() const { return dirtyTiles_; }
-  uint32_t lastDiffUs() const { return diffUs_; }
+  uint32_t lastDiffUs() const { return diffUs_; }  // always 0 now (the tiles come from the drawing calls)
 
  private:
-  static constexpr int kTile = 16;
-  static constexpr int kTilesX = (466 + kTile - 1) / kTile, kTilesY = (466 + kTile - 1) / kTile;
   void pushAll();
   M5Canvas canvas_;
-  uint32_t tileHash_[kTilesX * kTilesY] = {};
   bool haveHash_ = false;
+  uint32_t framesSinceFull_ = 0;
   int dirtyTiles_ = 0;
   uint32_t diffUs_ = 0;
   GfxM5 gfx_;

@@ -37,6 +37,7 @@ Col padColor(int pad) {
 
 // ------------------------------------------------------------------ bezel
 void bezel(const Frame& f, bool dimAll) {
+  SectionScope secRing_(f.g, SEC_RING);
   Gfx& g = f.g; const UiModel& m = f.m;
   for (int i = 0; i < 4; ++i) {
     float c = ringDeg(i);

@@ -217,6 +217,30 @@ int main(int argc, char** argv) {
     CHECK(r.app.model().note >= 0);
   }
 
+  // ---- ORGAN (and every PIANO timbre): every way of letting go must silence every voice ----
+  for (int timbre = 0; timbre < 3; ++timbre)
+    for (int scenario = 0; scenario < 5; ++scenario) {
+      Rig r; r.init(); r.run(0.1f);
+      r.chord(); r.selectRow(r.rowOf("DEL LOOP")); r.tapSel(); r.tapSel(); r.chord();  // no PARTY loop: only the keys can sound
+      r.toMode(Mode::PIANO);
+      for (int i = 0; i < timbre; ++i) { r.app.onKey(Key::A, true); r.app.onKey(Key::A, false); r.run(0.05f); }
+      int x0, y0, w0, h0, x1, y1, w1, h1;
+      layout::pianoKeyRect(2, x0, y0, w0, h0, layout::kPianoBig);
+      layout::pianoKeyRect(5, x1, y1, w1, h1, layout::kPianoBig);
+      int ax = x0 + w0 / 2, ay = y0 + h0 * 3 / 4, bx = x1 + w1 / 2, by = y1 + h1 * 3 / 4;
+      if (scenario == 0) { r.run(0.5f, true, ax, ay); }                                   // press, hold
+      if (scenario == 1) { r.run(0.5f, true, ax, ay); r.run(0.5f, true, bx, by); }        // press, slide to the next key, hold
+      if (scenario == 2) { for (int k = 0; k < 24; ++k) { r.run(0.07f, true, k & 1 ? ax : bx, k & 1 ? ay : by); r.run(0.03f); } }  // fast repeated taps
+      if (scenario == 3) { for (int k = 0; k < 40; ++k) { r.run(0.04f, true, ax + (bx - ax) * (k % 10) / 9, ay); } }              // wiggle across keys
+      if (scenario == 4) { for (int k = 0; k < 12; ++k) { for (int q = 0; q < 8; ++q) r.app.onTouch(true, q & 1 ? ax : bx, ay); r.run(0.04f, true, ax, ay); r.app.onTouch(false, ax, ay); r.run(0.02f); } }  // several polls per frame
+      r.run(0.1f, false);                                                                   // let go
+      size_t at = r.audio.size();
+      r.run(3.0f);  // the delay line (PARTY: long feedback) rings out first
+      double tail = r.rms(at + (size_t)(2.0 * kSampleRate), r.audio.size());
+      printf("piano timbre %d scenario %d: tail RMS %.6f, voices still active %d\n", timbre, scenario, tail, r.e.keyVoicesActive());
+      CHECK(r.e.keyVoicesActive() == 0);
+    }
+
   printf(g_fail ? "features: %d FAILED\n" : "features: all passed\n", g_fail);
   return g_fail ? 1 : 0;
 }

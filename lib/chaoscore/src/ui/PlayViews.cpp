@@ -217,6 +217,7 @@ void grid(const Frame& f, const PlayPal& p) {
 // filling again cost a second full 434 KB write into PSRAM per frame.
 void renderPlay(const Frame& f, const PlayPal& p) {
   gBg = p.bg;
+  SectionScope secPlay_(f.g, SEC_PLAY);
   circ(f.g, CX, CY, 198, p.line);
   switch (f.m.mode) {
     case Mode::PIANO: piano(f, p); break;

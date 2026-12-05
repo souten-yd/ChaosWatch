@@ -79,6 +79,7 @@ class Engine {
   // ten ms on the host, and switches the audio task to it; call only while no recording is in use.
   void setSamplePreset(int preset);
   int samplePresetIndex() const;
+  int keyVoicesActive() const;  // PIANO / GRID voices still sounding (tests: nothing may hang)
   static int numSamplePresets();
   static const char* samplePresetName(int preset);
 

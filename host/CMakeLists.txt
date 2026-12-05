@@ -45,6 +45,9 @@ target_link_libraries(features_demo chaoscore)
 add_executable(library_demo library_demo.cpp)
 target_link_libraries(library_demo chaoscore)
 
+add_executable(organ_demo organ_demo.cpp)
+target_link_libraries(organ_demo chaoscore)
+
 add_executable(perf_demo perf_demo.cpp)
 target_link_libraries(perf_demo chaoscore)
 
@@ -63,6 +66,7 @@ add_test(NAME party_preset COMMAND party_demo ${CMAKE_CURRENT_BINARY_DIR}/out/au
 add_test(NAME sample_sets COMMAND sample_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME play_modes COMMAND play_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME piano_hit COMMAND piano_hit)
+add_test(NAME organ_quality COMMAND organ_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME sound_library COMMAND library_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME features COMMAND features_demo)
 set_tests_properties(engine_smoke PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")

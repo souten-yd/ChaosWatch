@@ -42,45 +42,34 @@ void DisplayHal::pushAll() {
   M5.Display.endWrite();  // autoDisplay framebuffer -> flush to panel here
 }
 
-// Push only what changed. The frame is hashed in 16x16 tiles (one pass over the canvas, 32-bit reads); a tile
-// whose hash equals last frame's is not copied to the panel framebuffer, so it is not flushed over QSPI either
-// (Panel_AMOLED_Framebuffer flushes the dirty rectangle). Neighbouring dirty tiles of a tile row are pushed as
-// one clipped pushSprite(). Many dirty tiles (> kFullPushTiles) -> one plain full push (cheaper than many calls).
-// -DCW_FULL_PUSH=1 turns this off (to compare [stat] push / diff numbers on the device).
+// Push only what changed. GfxM5 mixes every drawing call into a hash of each 16x16 tile it touches; a tile whose
+// hash equals last frame's holds exactly last frame's pixels (the renderer is deterministic), so it is not copied
+// to the panel framebuffer and not flushed over QSPI. Nothing is read back from PSRAM. Neighbouring dirty tiles of
+// a tile row go out as one clipped pushSprite(). Many dirty tiles (> 60 %) -> one plain full push. A full push is
+// also forced every 3 s (cures anything the panel lost, e.g. after the mic hand-over) and on the first frame.
+// -DCW_FULL_PUSH=1 turns the partial push off (to compare [stat] push numbers on the device).
 void DisplayHal::present() {
   uint32_t t0 = micros();
+  gfx_.endFrame();
+  constexpr int kTile = GfxM5::kTile, kTilesX = GfxM5::kTilesX, kTilesY = GfxM5::kTilesY, kTiles = GfxM5::kTiles;
+  const int W = kCanvasW, H = kCanvasH;
+  diffUs_ = 0;
 #if CW_FULL_PUSH
   pushAll();
-  dirtyTiles_ = kTilesX * kTilesY; diffUs_ = 0;
+  dirtyTiles_ = kTiles;
 #else
-  const int W = kCanvasW, H = kCanvasH;
-  const uint32_t* base = (const uint32_t*)canvas_.getBuffer();  // rows are W*2 bytes (466 px = 233 words, 4-byte aligned)
-  const int wordsPerRow = W / 2;
-  uint32_t newHash[kTilesX * kTilesY];
-  for (int ty = 0; ty < kTilesY; ++ty) {
-    uint32_t acc[kTilesX];
-    for (int i = 0; i < kTilesX; ++i) acc[i] = 2166136261u;
-    int y1 = ty * kTile + kTile; if (y1 > H) y1 = H;
-    for (int y = ty * kTile; y < y1; ++y) {
-      const uint32_t* row = base + (size_t)y * wordsPerRow;
-      for (int tx = 0; tx < kTilesX; ++tx) {
-        int w0 = tx * (kTile / 2), w1 = w0 + kTile / 2; if (w1 > wordsPerRow) w1 = wordsPerRow;
-        uint32_t h = acc[tx];
-        for (int w = w0; w < w1; ++w) h = (h ^ row[w]) * 16777619u;
-        acc[tx] = h;
-      }
-    }
-    for (int i = 0; i < kTilesX; ++i) newHash[ty * kTilesX + i] = acc[i];
-  }
-  diffUs_ = micros() - t0;
   int dirty = 0;
-  bool d[kTilesX * kTilesY];
-  for (int i = 0; i < kTilesX * kTilesY; ++i) { d[i] = !haveHash_ || newHash[i] != tileHash_[i]; dirty += d[i]; }
+  bool d[kTiles];
+  bool force = !haveHash_ || ++framesSinceFull_ >= 180;
+  for (int i = 0; i < kTiles; ++i) { d[i] = force || gfx_.tileDirty(i); dirty += d[i]; }
   dirtyTiles_ = dirty;
-  memcpy(tileHash_, newHash, sizeof tileHash_);
+  gfx_.commitFrame();
   haveHash_ = true;
-  constexpr int kFullPushTiles = (kTilesX * kTilesY) * 3 / 5;
-  if (dirty > kFullPushTiles) {
+  int runs = 0;  // each clipped pushSprite is a call of its own: many small runs are slower than one full push
+  for (int ty = 0; ty < kTilesY; ++ty)
+    for (int tx = 0; tx < kTilesX; ++tx) if (d[ty * kTilesX + tx] && (tx == 0 || !d[ty * kTilesX + tx - 1])) ++runs;
+  if (force || dirty > kTiles * 3 / 5 || runs > 40) {
+    framesSinceFull_ = 0;
     pushAll();
   } else if (dirty > 0) {
     M5.Display.startWrite();

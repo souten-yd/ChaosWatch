@@ -295,6 +295,7 @@ void App::keyHoldStart(Key k) {
   if (m_.overlay == Overlay::MENU || m_.overlay == Overlay::HELP || recording_) return;
   if (k == Key::A) {
     fxHeld_ = true;
+    pianoStop();  // the FX layer takes the touches from now on: let go of any PIANO note first
     e_->touch(false, m_.tx, 1.f - m_.ty);
     toast(Engine::fxName(gFxType));
     buzz(12, 120);
@@ -482,6 +483,7 @@ void App::ringXY(int idx) {
 // ---------------------------------------------------------------- menu
 void App::openMenu(bool open) {
   if (open) {
+    pianoStop();
     e_->touch(false, m_.tx, 1.f - m_.ty);
     e_->fx(false, 0, 0);
     fxHeld_ = false;
@@ -740,6 +742,10 @@ bool App::loadSettings() {
 void App::update(uint32_t nowMs) {
   nowMs_ = nowMs;
   m_.nowMs = nowMs;
+
+  // safety net: a finger that is no longer down must not leave a PIANO note held (a release edge that was swallowed by
+  // a yellow-held FX, a menu / help overlay or a dropped touch report would otherwise hold an ORGAN note for ever)
+  if (!m_.touchDown && (pianoSemi_ >= 0 || pianoNoteCount_ > 0)) pianoStop();
 
   // key holds
   for (int k = 0; k < 2; ++k) {

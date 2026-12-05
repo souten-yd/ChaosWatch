@@ -62,6 +62,7 @@ constexpr int kStut = 16384;          // stutter freeze buffer
 constexpr int kDelayLen = 16384;      // tempo delay (~0.5 s)
 constexpr int kFxDelayLen = 16384;
 constexpr int kNumDrumVoices = 10;
+constexpr int kSoftVoices = 6;        // above this many sounding PIANO / GRID voices the ringing-out ones are shortened
 constexpr int kNumLayers = 4;
 
 struct SampleRef {
@@ -1156,6 +1157,16 @@ struct Engine::Impl {
     if (!v) v = allocKey();
     v->on(note, vel, timbre, ++keySeq, kSR);
     v->src = src;
+    // CPU guard: every sounding voice costs a few table reads per sample. When more than kSoftVoices are active, the voices that are
+    // only ringing out (key already released) get a 10 ms release instead of their own, so fast playing never piles up release tails
+    // (device: a block that runs past 4 ms is an audible dropout).
+    int act = 0;
+    for (auto& k : keys) act += k.active ? 1 : 0;
+    if (act > kSoftVoices) {
+      const float fast = expf(-6.9f / (0.010f * kSR));
+      for (auto& k : keys)
+        if (k.active && !k.held && !k.sustained && &k != v && k.rel > fast) k.rel = fast;
+    }
     return v;
   }
   void keyRelease(int note) {
@@ -1965,6 +1976,7 @@ void Engine::Impl::setSampleCmd() { Cmd c_ = {C_SAMPLE, 0, 0, 0, 0, 0, nullptr};
 void Engine::setSamplePreset(int p) { impl_->setSamplePreset(p); }
 int Engine::numSamplePresets() { return kNumSamplePresets; }
 const char* Engine::samplePresetName(int p) { return cw::samplePresetName(p < 0 || p >= kNumSamplePresets ? 0 : p); }
+int Engine::keyVoicesActive() const { int n = 0; for (auto& k : impl_->keys) n += k.active ? 1 : 0; return n; }
 int Engine::samplePresetIndex() const { return impl_->defPreset; }
 void Engine::setMasterVolume(float v) { PUSH(C_VOL, 0, 0, 0, v, 0, nullptr); }
 void Engine::seedPartyLoop() { PUSH(C_SEED, 0, 0, 0, 0, 0, nullptr); }

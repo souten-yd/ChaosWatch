@@ -232,6 +232,7 @@ void background(const Frame& f, const Style& S, int scene, float boost = 0.f) {
 
 // ------------------------------------------------------------------ bezel
 void bezel(const Frame& f, const Style& S, bool dimAll) {
+  SectionScope secRing_(f.g, SEC_RING);
   Gfx& g = f.g; const UiModel& m = f.m;
   for (int i = 0; i < 4; ++i) {
     float c = ringDeg(i), a0 = c - 29, a1 = c + 29;

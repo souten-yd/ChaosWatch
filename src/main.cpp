@@ -42,6 +42,7 @@ static float g_fps = 0;
 static uint32_t g_lastFrameMs = 0;
 static uint32_t g_nextLogMs = 0;
 static uint32_t g_maxFrameUs = 0, g_sumRenderUs = 0, g_sumPushUs = 0, g_sumDiffUs = 0, g_sumDirty = 0;
+static uint32_t g_sumSecUs[cw::SEC_COUNT] = {}, g_sumCalls[GfxM5::P_COUNT] = {}, g_sumArea[GfxM5::P_COUNT] = {}, g_sumPollUs = 0;
 
 // Called from inside renderUi() (through GfxM5) on the UI task: same thread as App, so no locking is needed.
 static void pollWhileDrawing(void*) {
@@ -139,6 +140,12 @@ void loop() {
   g_sumPushUs += g_display.lastPushUs();
   g_sumDiffUs += g_display.lastDiffUs();
   g_sumDirty += (uint32_t)g_display.lastDirtyTiles();
+  {
+    const GfxM5::Stats& gs = g_display.gfx().stats();
+    for (int i = 0; i < cw::SEC_COUNT; ++i) g_sumSecUs[i] += gs.secUs[i];
+    for (int i = 0; i < GfxM5::P_COUNT; ++i) { g_sumCalls[i] += gs.calls[i]; g_sumArea[i] += gs.area[i]; }
+    g_sumPollUs += gs.pollUs;
+  }
   ++g_frames;
 
   uint32_t win = now - g_fpsWindowStart;
@@ -154,11 +161,25 @@ void loop() {
           (unsigned long)g_maxFrameUs, (unsigned long)g_audio.blocks(), (unsigned long)g_audio.underruns(),
           (unsigned long)g_audio.maxRenderUs(), (unsigned long)g_audio.maxGapUs(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
           (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), (unsigned)ESP.getFreePsram());
+      Serial.printf(
+          "[draw] per frame: time us rest %lu text %lu ring %lu play %lu (poll %lu) | calls screen %lu px %lu line %lu rect %lu rrect %lu circ %lu tri %lu arc %lu"
+          " | area Kpx screen %lu rect %lu rrect %lu circ %lu tri %lu arc %lu\n",
+          (unsigned long)(g_sumSecUs[cw::SEC_CONTENT] / g_frames), (unsigned long)(g_sumSecUs[cw::SEC_TEXT] / g_frames),
+          (unsigned long)(g_sumSecUs[cw::SEC_RING] / g_frames), (unsigned long)(g_sumSecUs[cw::SEC_PLAY] / g_frames),
+          (unsigned long)(g_sumPollUs / g_frames), (unsigned long)(g_sumCalls[GfxM5::P_SCREEN] / g_frames),
+          (unsigned long)(g_sumCalls[GfxM5::P_PIXEL] / g_frames), (unsigned long)(g_sumCalls[GfxM5::P_LINE] / g_frames),
+          (unsigned long)(g_sumCalls[GfxM5::P_RECT] / g_frames), (unsigned long)(g_sumCalls[GfxM5::P_RRECT] / g_frames),
+          (unsigned long)(g_sumCalls[GfxM5::P_CIRCLE] / g_frames), (unsigned long)(g_sumCalls[GfxM5::P_TRI] / g_frames),
+          (unsigned long)(g_sumCalls[GfxM5::P_ARC] / g_frames), (unsigned long)(g_sumArea[GfxM5::P_SCREEN] / g_frames / 1000),
+          (unsigned long)(g_sumArea[GfxM5::P_RECT] / g_frames / 1000), (unsigned long)(g_sumArea[GfxM5::P_RRECT] / g_frames / 1000),
+          (unsigned long)(g_sumArea[GfxM5::P_CIRCLE] / g_frames / 1000), (unsigned long)(g_sumArea[GfxM5::P_TRI] / g_frames / 1000),
+          (unsigned long)(g_sumArea[GfxM5::P_ARC] / g_frames / 1000));
       g_maxFrameUs = 0;
       g_audio.resetMaxRender();
     }
     g_frames = 0;
-    g_sumRenderUs = g_sumPushUs = g_sumDiffUs = g_sumDirty = 0;
+    g_sumRenderUs = g_sumPushUs = g_sumDiffUs = g_sumDirty = g_sumPollUs = 0;
+    memset(g_sumSecUs, 0, sizeof g_sumSecUs); memset(g_sumCalls, 0, sizeof g_sumCalls); memset(g_sumArea, 0, sizeof g_sumArea);
     g_fpsWindowStart = now;
   }
 }

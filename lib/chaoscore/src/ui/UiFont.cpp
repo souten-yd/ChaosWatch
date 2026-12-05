@@ -118,6 +118,7 @@ float pixWidth(const char* s, float sc) {
 }
 
 void pixText(Gfx& g, float x, float y, const char* s, float sc, Col c, int align) {
+  SectionScope sec_(g, SEC_TEXT);
   float w = pixWidth(s, sc);
   if (align == 0) x -= w * 0.5f; else if (align > 0) x -= w;
   x = floorf(x + 0.5f); y = floorf(y + 0.5f);
@@ -126,6 +127,7 @@ void pixText(Gfx& g, float x, float y, const char* s, float sc, Col c, int align
 }
 
 void pixTextV(Gfx& g, float x, float y, const char* s, float sc, Col c, int dir) {
+  SectionScope sec_(g, SEC_TEXT);
   float w = pixWidth(s, sc);
   // dir +1: glyph-right = screen-down, glyph-down = screen-left
   float ux = 0, uy = (float)dir * sc, vx = (float)-dir * sc, vy = 0;
@@ -135,6 +137,7 @@ void pixTextV(Gfx& g, float x, float y, const char* s, float sc, Col c, int dir)
 }
 
 void pixArc(Gfx& g, float r, float deg, const char* s, float sc, Col c, bool flip) {
+  SectionScope sec_(g, SEC_TEXT);
   int n = (int)strlen(s);
   if (!n) return;
   float pitchDeg = 6.f * sc / (r * kD2R);  // angular advance per glyph
@@ -301,6 +304,7 @@ float segWidth(const SegFont& f, const char* s) {
 }
 
 void segText(Gfx& g, float x, float y, const char* s, const SegFont& f, int align) {
+  SectionScope sec_(g, SEC_TEXT);
   float w = segWidth(f, s);
   if (align == 0) x -= w * 0.5f; else if (align > 0) x -= w;
   int nbits = f.seven ? 8 : 14;
