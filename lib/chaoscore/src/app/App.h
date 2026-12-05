@@ -21,6 +21,10 @@ class App {
 
   // Called once per UI frame with the raw touch state (pixels, 466x466).
   void onTouch(bool down, int px, int py);
+  // Several fingers (the CST9217 panel reports 2; the CST820 variant only 1). The first point drives
+  // the bezel buttons / menu / the single-finger modes; GUITAR uses both (left = chord, right = strings).
+  struct TouchPt { int id, x, y; };
+  void onTouches(const TouchPt* pts, int n);
   // Raw key edges; App derives TAP / HOLD itself from DOWN/UP + update().
   void onKey(Key k, bool down);
   // IMU tilt, -1..1 each axis (gravity projected on screen plane).
@@ -68,6 +72,9 @@ class App {
   void pianoStop();
   void guitarPluck(int s, float vel, int delayMs, bool dead);
   void rebuildChords();
+  void buzz(int ms, uint8_t strength) { if (tapSnd_) p_->vibrate(ms, strength); }  // haptic buzz = audible 2 kHz beep: off by default
+  void guitarFinger(const TouchPt& pt, int slot, bool isNew);
+  void selectChordRow(int row);
   void saveGrid();
   void loadGrid();
 
@@ -117,6 +124,11 @@ class App {
   uint32_t nowMs_ = 0;
 
   // play modes
+  bool tapSnd_ = false;      // haptic buzz on touches (it sounds like a beep); default OFF
+  TouchPt pts_[2] = {};
+  int nPts_ = 0, lastPx_ = 233, lastPy_ = 233;
+  struct GFinger { bool on = false; int id = 0; bool left = false; float lastY = -1; };
+  GFinger gf_[2];
   uint16_t modeMask_ = 0x3F;  // bit per Mode: which modes the blue key cycles through
   int pianoTimbre_ = 0, pianoOct_ = 1, chordMode_ = 0;
   bool pedal_ = false;

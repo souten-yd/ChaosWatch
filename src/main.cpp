@@ -92,7 +92,12 @@ void loop() {
   uint32_t now = millis();
   uint32_t since = now - g_lastFrameMs;
   if (since < kMinFrameMs) {
-    vTaskDelay(pdMS_TO_TICKS(kMinFrameMs - since));
+    // wait for the next frame in short slices and keep reading the touch panel meanwhile
+    while (millis() - g_lastFrameMs < kMinFrameMs) {
+      vTaskDelay(pdMS_TO_TICKS(kInputPollMs) > 0 ? pdMS_TO_TICKS(kInputPollMs) : 1);
+      M5.update();
+      g_input.pollFast(g_app);
+    }
     now = millis();
   } else {
     vTaskDelay(1);  // let IDLE1 / lower-prio work run even when we are behind
@@ -113,6 +118,9 @@ void loop() {
   uint32_t tr = micros();
   cw::renderUi(g_display.gfx(), g_app.model());
   uint32_t renderUs = micros() - tr;
+  // sound before pixels: read the touch again after the (long) render, before the panel transfer
+  M5.update();
+  g_input.pollFast(g_app);
   g_display.present();
 
   // ---- stats ----------------------------------------------------------------------------

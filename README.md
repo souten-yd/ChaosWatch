@@ -24,7 +24,7 @@ desk-calculator to retro handheld LCD — each with silky-smooth or deliberately
 | **PADS mode** | 16 pads, 5 kits (ANALOG, HOUSE, CHIP, METAL, MIC = your sample sliced ×16), 16-step sequencer with quantized live record, FILL note-repeat |
 | **SAMPLE mode** | Hold the blue key to sample up to 6 s. Play it as MELODY, GRAIN, REVERSE, STUTTER, SCRUB, LOFI, CHORD or OCTAVE |
 | **PIANO mode** | 2 octaves of keys (white + black, scale hints, lights up when touched) on the round face. Single touch, so the CHORD button turns a key into a triad / 7th built from the current scale. E.PIANO / GRAND / ORGAN (yellow tap), octave on the bezel, sustain pedal |
-| **GUITAR mode** | 6 Karplus-Strong strings (E A D G B E), 8 chord chips that follow the key (e.g. D G A Bm / Em F#m A7 C). Drag across the strings to strum (down / up by direction, speed = loudness), tap a string for a single note, left strip = dead mute, PM = palm mute, MUTE damps, CAPO, STEEL / NYLON / ELEC |
+| **GUITAR mode** | 6 Karplus-Strong strings (E A D G B E). Two hands like a real guitar: the LEFT half is the chord band (the 8 chords of the key stacked top to bottom; slide the finger up / down to pick one, it stays selected after you lift), the RIGHT half is the strings (drag across to strum, down / up by direction, speed = loudness; tap a string for a single note; the strip next to the divider = dead mute). 2-point panels play both at once. PM = palm mute, MUTE damps, CAPO, STEEL / NYLON / ELEC |
 | **GRID mode** | Clip launcher: 5 tracks (DRUMS BASS CHORD MELODY SAMPLE) x 4 scenes. A tap starts a clip at the next bar line and stops the others of its row; the column head launches a whole scene. The PARTY scenes are pre-loaded; REC records one bar of XY gesture into an empty cell; AUTO walks the scenes |
 | **Punch-in FX** | Hold the yellow key and drag: FILTER, STUTTER, CRUSH, TAPESTOP, DELAY, REVERSE, PITCH, GATE |
 | **Tilt** | Optional IMU control of filter + vibrato |
@@ -37,13 +37,13 @@ desk-calculator to retro handheld LCD — each with silky-smooth or deliberately
 | Touch the face | Play (XY pad or drum pads) |
 | Bezel ring 12/3/6/9 o'clock | KAOS & SAMPLE: LOOP / ARP / HOLD / CLEAR — PADS: PLAY / REC / CLEAR / FILL — PIANO: OCT+ / CHORD / SUS / OCT- — GUITAR: MUTE / PM / CAPO / SPEED — GRID: REC / STOP / CLEAR / AUTO |
 | Piano: touch a key | Play it (slide to glissando). CHORD = OFF -> TRIAD -> 7TH |
-| Guitar: touch a chip / drag over the strings | Pick the chord / strum (down or up by direction); tap a string = single note; strum in the left strip = dead mute |
+| Guitar: left half / right half | Left: slide up / down to pick the chord (held after release). Right: strum (down or up by direction), tap a string = single note, strum next to the divider = dead mute |
 | Grid: tap a cell / column head | Queue the clip / launch the scene at the next bar. REC (then an empty cell) records one bar; CLEAR (then a clip) empties it |
 | Yellow tap | Next program / kit (PIANO: timbre, GUITAR: tone, GRID: the instrument used to record clips) |
 | Yellow hold + drag | Punch-in FX |
 | Blue tap | Next mode (KAOS → PADS → SAMPLE → PIANO → GUITAR → GRID; modes can be switched off in Settings) |
 | Blue hold | Record from the mic until released |
-| Yellow + Blue | Settings: THEME, MOTION, SCALE, KEY, OCTAVE, BPM, FX, TILT, VOLUME, PIANO / GUITAR / GRID (on/off: which modes the blue key visits), PRESET, DEL SMPL, DEL LOOP, GRID RST, RESET, LAUNCHER (launcher build only). Yellow tap = next row, blue tap = change / run |
+| Yellow + Blue | Settings: THEME, MOTION, SCALE, KEY, OCTAVE, BPM, FX, TILT, VOLUME, TAP SND (haptic buzz on touch, it sounds like a beep: OFF by default), PIANO / GUITAR / GRID (on/off: which modes the blue key visits), PRESET, DEL SMPL, DEL LOOP, GRID RST, RESET, LAUNCHER (launcher build only). Yellow tap = next row, blue tap = change / run |
 
 ## 初期プリセット PARTY とクリアの方法
 
@@ -60,7 +60,7 @@ desk-calculator to retro handheld LCD — each with silky-smooth or deliberately
 
 - PARTY のキー・スケール・BPM・FX・ディレイをそのまま共有します（PARTY のループは鳴り続けるので、その上で弾けます）。パンチイン FX（黄ホールド＋ドラッグ）も全モードで使えます。
 - **PIANO**: 下段が基準オクターブ、上段がその 1 つ上。鍵盤の点はスケール内の音、大きい点が主音。パネルは単点タッチなので、和音は CHORD ボタン（スケールから作る 3 和音 / 4 和音）。
-- **GUITAR**: 音源は Karplus-Strong（弦ごと 1 本・分数遅延のオールパスで音程を合わせ、ピッキング位置のくし形フィルタ・ボディの共鳴・ELEC はドライブ＋キャビネット）。コードチップの色は長調 / 短調 / セブンス、表記は短調が「B-」。弦の右端の数字がそのコードのフレット（X は弾かない弦）。
+- **GUITAR**: 音源は Karplus-Strong（弦ごと 1 本・分数遅延のオールパスで音程を合わせ、ピッキング位置のくし形フィルタ・ボディの共鳴・ELEC はドライブ＋キャビネット）。左半分のコードの帯の色は長調 / 短調 / セブンス、表記は短調が「B-」。弦の右端の数字がそのコードのフレット（X は弾かない弦）。
 - **GRID**: セルの色と図柄がトラック（DRUMS・BASS・CHORD・MELODY・SAMPLE）。点灯＝再生中、枠が点滅＝次の小節の頭で開始、塗りが点滅＝次の小節で停止、白い点は録音したクリップ。同じ行は常に 1 つだけ鳴ります。GRID が鳴っている間は KAOS のループ層を一時停止し、全停止（STOP）で戻ります。
 - 設定は V2 の末尾追加（V3、36 バイト）。格子の中身（録音したクリップと消した PARTY セル）は別の NVS キー `grid`（最大 1652 バイト）に保存します。PARTY の場面は毎回コードから作るので保存しません。
 - ホストの `ctest` の `play_modes` が各モードの基本動作・弦の音程・小節頭の量子化・録音と保存・CPU 時間を検査し、`play_demo` が試聴用の WAV と全テーマの画面（`host/tools/play_previews.py` で PNG）を書き出します。

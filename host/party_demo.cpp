@@ -236,7 +236,7 @@ int main(int argc, char** argv) {
     r.init();
     r.chord();
     CHECK(r.rowOf("LAUNCHER") < 0);
-    CHECK(r.app.model().menuCount == 17);
+    CHECK(r.app.model().menuCount == 18);
   }
 
   printf(g_fail ? "party_demo: %d FAILED\n" : "party_demo: all passed\n", g_fail);

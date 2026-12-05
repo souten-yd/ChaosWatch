@@ -21,7 +21,8 @@ constexpr uint8_t kAudioTaskPriority = 19;    // our engine.render() task (core 
 constexpr int kAudioTaskCore = 0;
 constexpr uint32_t kAudioTaskStack = 6144;
 constexpr size_t kSpeakerDmaBufLen = 128;     // frames per I2S DMA buffer
-constexpr size_t kSpeakerDmaBufCount = 8;     // 8 x 128 / 32 kHz = 32 ms DMA latency
+constexpr size_t kSpeakerDmaBufCount = 4;     // 4 x 128 / 32 kHz = 16 ms DMA latency (was 8 = 32 ms)
+constexpr uint32_t kInputPollMs = 4;          // touch is read every 4 ms while waiting for the next frame
 
 // ---- mic ----
 constexpr uint32_t kMicSampleRate = 24000;

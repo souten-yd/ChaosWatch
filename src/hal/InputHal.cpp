@@ -35,21 +35,27 @@ void InputHal::poll(cw::App& app, uint32_t nowMs) {
   pollBattery(app, nowMs);
 }
 
+// Up to 2 fingers are forwarded (CST9217 units report 2 points; CST820 units report 1 and drop the
+// reading while two fingers are down - M5GFX Touch_CST816S treats a count > 1 as a bad read).
 void InputHal::pollTouch(cw::App& app) {
-  bool down = false;
+  cw::App::TouchPt pts[2];
+  int n = 0;
   if (touchOk_) {
-    const auto& d = M5.Touch.getDetail();
-    down = d.isPressed();
-    if (down) {
+    int count = M5.Touch.getCount();
+    if (count >= 2 && !multiSeen_) { multiSeen_ = true; Serial.println("[input] 2-point touch seen (CST9217)"); }
+    for (int i = 0; i < count && n < 2; ++i) {
+      const auto& d = M5.Touch.getDetail(i);
+      if (!d.isPressed()) continue;
       int x = (int)d.x - ox_;
       int y = (int)d.y - oy_;
-      lastX_ = x < 0 ? 0 : (x > kCanvasW - 1 ? kCanvasW - 1 : x);
-      lastY_ = y < 0 ? 0 : (y > kCanvasH - 1 ? kCanvasH - 1 : y);
+      pts[n].id = d.id;
+      pts[n].x = x < 0 ? 0 : (x > kCanvasW - 1 ? kCanvasW - 1 : x);
+      pts[n].y = y < 0 ? 0 : (y > kCanvasH - 1 ? kCanvasH - 1 : y);
+      ++n;
     }
+    if (n) { lastX_ = pts[0].x; lastY_ = pts[0].y; }
   }
-  // Raw state every frame (App derives press / drag / release itself). On release the last
-  // position is repeated.
-  app.onTouch(down, lastX_, lastY_);
+  app.onTouches(pts, n);
 }
 
 void InputHal::pollKeys(cw::App& app) {

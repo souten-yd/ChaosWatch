@@ -41,11 +41,12 @@ const char* const kMotionNames[] = {"SMOOTH", "STEPPED"};
 
 enum MenuItem {
   MI_THEME, MI_MOTION, MI_SCALE, MI_KEY, MI_OCT, MI_BPM, MI_FX, MI_TILT, MI_VOL,
+  MI_TAPSND,                     // haptic buzz on touch (audible as a beep) - OFF by default
   MI_PIANO, MI_GUITAR, MI_GRID,  // which of the play modes the blue key cycles through
   MI_PRESET, MI_DELSMPL, MI_DELLOOP, MI_GRIDRST, MI_RESET, MI_LAUNCH, MI_COUNT
 };
 const char* const kMenuLabels[MI_COUNT] = {"THEME", "MOTION", "SCALE", "KEY", "OCTAVE", "BPM", "FX", "TILT", "VOLUME",
-                                           "PIANO", "GUITAR", "GRID",
+                                           "TAP SND", "PIANO", "GUITAR", "GRID",
                                            "PRESET", "DEL SMPL", "DEL LOOP", "GRID RST", "RESET", "LAUNCHER"};
 
 // Saved blob (NVS "chaoswatch"/"cfg"). V1 is the original layout; V2 only appends fields,
@@ -69,7 +70,9 @@ struct Settings {
 struct Settings3 {
   Settings v2;  // magic = kSettingsMagic
   uint16_t modeMask;
-  uint8_t pianoTimbre, pianoOct, chordMode, gtrTone, gtrCapo, gtrSpeed, gridAuto, rsv[3];
+  uint8_t pianoTimbre, pianoOct, chordMode, gtrTone, gtrCapo, gtrSpeed, gridAuto;
+  uint8_t tapSound;  // 1 = haptic buzz on touches (was reserved, 0 in older V3 blobs = off)
+  uint8_t rsv[2];
 };
 
 // Touch trail timestamps are kept outside UiModel (the UI only sees ages).
@@ -214,10 +217,10 @@ void App::keyTap(Key k) {
   }
   if (k == Key::A) {
     (this->*desc(m_.mode).yellow)();
-    p_->vibrate(18, 160);
+    buzz(18, 160);
   } else {
     nextMode();
-    p_->vibrate(28, 200);
+    buzz(28, 200);
   }
 }
 
@@ -262,7 +265,7 @@ void App::keyHoldStart(Key k) {
     fxHeld_ = true;
     e_->touch(false, m_.tx, 1.f - m_.ty);
     toast(Engine::fxName(gFxType));
-    p_->vibrate(12, 120);
+    buzz(12, 120);
   } else if (k == Key::B) {
     recording_ = true;
     m_.overlay = Overlay::RECORDING;
@@ -274,7 +277,7 @@ void App::keyHoldStart(Key k) {
     // switch the engine back to the built-in sample first.
     e_->setSample(nullptr, 0, 0);
     m_.hasSample = false;
-    p_->vibrate(40, 255);
+    buzz(40, 255);
     gRecStartMs = nowMs_;
     p_->beginMicRecording(kMaxRecSeconds);
   }
@@ -292,6 +295,16 @@ void App::keyHoldEnd(Key k) {
 
 // ---------------------------------------------------------------- touch
 void App::onTouch(bool down, int px, int py) {
+  TouchPt p{0, px, py};
+  onTouches(down ? &p : nullptr, down ? 1 : 0);
+}
+
+void App::onTouches(const TouchPt* pts, int n) {
+  bool down = n > 0;
+  nPts_ = n > 2 ? 2 : (n < 0 ? 0 : n);
+  for (int i = 0; i < nPts_; ++i) pts_[i] = pts[i];
+  int px = down ? pts[0].x : lastPx_, py = down ? pts[0].y : lastPy_;
+  lastPx_ = px; lastPy_ = py;
   bool edgeDown = down && !touchWasDown_;
   bool edgeUp = !down && touchWasDown_;
   touchWasDown_ = down;
@@ -305,7 +318,7 @@ void App::onTouch(bool down, int px, int py) {
   if (m_.overlay == Overlay::MENU) {
     if (edgeDown) {
       int it = layout::menuItemAt(px, py, m_);
-      if (it >= 0) { m_.menuSel = it; menuTap(it); p_->vibrate(8, 100); }
+      if (it >= 0) { m_.menuSel = it; menuTap(it); buzz(8, 100); }
       else openMenu(false);
     }
     return;
@@ -329,7 +342,7 @@ void App::onTouch(bool down, int px, int py) {
 
   if (edgeDown) {
     touchStartRing_ = layout::ringButtonAt(px, py);
-    if (touchStartRing_ >= 0) { ringPress(touchStartRing_); p_->vibrate(10, 140); return; }
+    if (touchStartRing_ >= 0) { ringPress(touchStartRing_); buzz(10, 140); return; }
   }
   if (touchStartRing_ >= 0) {
     if (edgeUp) touchStartRing_ = -1;
@@ -352,7 +365,7 @@ void App::touchPads(const TouchEv& t) {
       e_->padHit(pad, 0.95f);
       m_.selectedPad = pad;
       gFillStep = -1;
-      p_->vibrate(6, 90);
+      buzz(6, 90);
     }
     lastPad_ = pad;
   } else {
@@ -388,7 +401,7 @@ void App::onSampleRecorded(const int16_t* data, int samples, int sampleRate) {
   static char t[16];
   snprintf(t, sizeof t, "SMPL %.1fS", m_.sampleSeconds);
   toast(t);
-  p_->vibrate(30, 200);
+  buzz(30, 200);
 }
 
 void App::setBattery(int pct, bool charging) { m_.batteryPct = pct; m_.charging = charging; }
@@ -453,6 +466,7 @@ void App::menuTap(int row) {
     case MI_FX: gFxType = (gFxType + 1) % Engine::numFx(); e_->setFxType(gFxType); break;
     case MI_TILT: tiltOn_ = !tiltOn_; e_->setTiltEnabled(tiltOn_); break;
     case MI_VOL: gVol = gVol % 10 + 1; e_->setMasterVolume(gVol / 10.f); break;
+    case MI_TAPSND: tapSnd_ = !tapSnd_; if (tapSnd_) p_->vibrate(30, 160); break;
     case MI_PIANO: case MI_GUITAR: case MI_GRID: {
       int md = item == MI_PIANO ? (int)Mode::PIANO : (item == MI_GUITAR ? (int)Mode::GUITAR : (int)Mode::GRID);
       modeMask_ ^= (uint16_t)(1u << md);
@@ -534,6 +548,7 @@ void App::rebuildMenu() {
       case MI_FX: snprintf(v, 12, "%s", Engine::fxName(gFxType)); break;
       case MI_TILT: snprintf(v, 12, "%s", tiltOn_ ? "ON" : "OFF"); break;
       case MI_VOL: snprintf(v, 12, "%d", gVol); break;
+      case MI_TAPSND: snprintf(v, 12, "%s", tapSnd_ ? "ON" : "OFF"); break;
       case MI_PIANO: snprintf(v, 12, "%s", modeEnabled((int)Mode::PIANO) ? "ON" : "OFF"); break;
       case MI_GUITAR: snprintf(v, 12, "%s", modeEnabled((int)Mode::GUITAR) ? "ON" : "OFF"); break;
       case MI_GRID: snprintf(v, 12, "%s", modeEnabled((int)Mode::GRID) ? "ON" : "OFF"); break;
@@ -589,6 +604,7 @@ void App::saveSettings() {
   s3.pianoTimbre = (uint8_t)pianoTimbre_; s3.pianoOct = (uint8_t)pianoOct_; s3.chordMode = (uint8_t)chordMode_;
   s3.gtrTone = (uint8_t)gtrTone_; s3.gtrCapo = (uint8_t)gtrCapo_; s3.gtrSpeed = (uint8_t)gtrSpeed_;
   s3.gridAuto = gridAuto_ ? 1 : 0;
+  s3.tapSound = tapSnd_ ? 1 : 0;
   p_->saveSettings(&s3, sizeof s3);
 }
 
@@ -624,6 +640,7 @@ bool App::loadSettings() {
       gtrCapo_ = s3.gtrCapo > 5 ? 0 : s3.gtrCapo;
       gtrSpeed_ = s3.gtrSpeed % 3;
       gridAuto_ = s3.gridAuto != 0;
+      tapSnd_ = s3.tapSound != 0;
     }
   } else {  // saved by an older firmware: keep the user's own settings, add the PARTY loop
     preset_ = PRESET_PARTY;
@@ -787,7 +804,7 @@ void App::touchPiano(const TouchEv& t) {
     layout::pianoKeyRect(semi, x, y, w, h);
     float v = 0.55f + 0.45f * ((float)(t.py - y) / (float)h);
     pianoPlay(semi, v < 0.4f ? 0.4f : (v > 1.f ? 1.f : v));
-    p_->vibrate(5, 80);
+    buzz(5, 80);
   }
 }
 void App::ringPiano(int idx) {
@@ -849,34 +866,39 @@ void App::guitarPluck(int s, float vel, int delayMs, bool dead) {
   strHitMs_[s] = strPluckMs_[s];
   e_->gtrPluck(s, kGtrOpen[s] + fret + gtrCapo_, vel, delayMs, (palmMute_ ? 1 : 0) | (dead ? 2 : 0));
 }
-void App::touchGuitar(const TouchEv& t) {
-  if (t.edgeDown) {
-    int chip = layout::guitarChordAt(t.px, t.py);
-    if (chip >= 0) {
-      chordSel_ = chip;
-      rebuildChords();
-      toast(m_.chordLabel[chip]);
-      p_->vibrate(8, 110);
-      gtrLastY_ = -1;
-      return;
-    }
-    int s = layout::guitarStringAt(t.px, t.py);
-    gtrLastY_ = (float)t.py;
+// Two hands: a finger that starts in the LEFT half chooses the chord by its height (the 8 chords
+// of the key stacked top to bottom; sliding changes it; the choice stays after the finger leaves).
+// A finger that starts in the RIGHT half plays the strings (cross = strum, tap = single note).
+// With a 2-point panel (CST9217) both work at once; with a 1-point panel (CST820) the left choice is
+// simply held while the right hand plays.
+void App::selectChordRow(int row) {
+  if (row == chordSel_) return;
+  chordSel_ = row;
+  rebuildChords();
+  buzz(6, 100);
+}
+void App::guitarFinger(const TouchPt& pt, int slot, bool isNew) {
+  GFinger& f = gf_[slot];
+  if (isNew) {
+    f.left = pt.x < layout::kGtrSplitX;
+    f.lastY = (float)pt.y;
+    if (f.left) { selectChordRow(layout::guitarChordRow(pt.y)); return; }
+    int s = layout::guitarStringAt(pt.x, pt.y);
     if (s >= 0) {
-      guitarPluck(s, 0.8f, 0, layout::guitarMuteZone(t.px, s));
+      guitarPluck(s, 0.8f, 0, layout::guitarMuteZone(pt.x, s));
       m_.strumDir = 0;
-      p_->vibrate(6, 90);
+      buzz(6, 90);
     }
     return;
   }
-  if (!t.down || gtrLastY_ < 0) return;
-  float y = (float)t.py, y0 = gtrLastY_;
-  gtrLastY_ = y;
+  if (f.left) { selectChordRow(layout::guitarChordRow(pt.y)); f.lastY = (float)pt.y; return; }
+  float y = (float)pt.y, y0 = f.lastY;
+  f.lastY = y;
   if (fabsf(y - y0) < 1.f) return;
   bool down = y > y0;
   m_.strumDir = down ? 1 : -1;
   float vel = 0.5f + fminf(0.5f, fabsf(y - y0) / 70.f);
-  bool dead = layout::guitarMuteZone(t.px, 2);
+  bool dead = layout::guitarMuteZone(pt.x, 2);
   int k = 0;
   for (int i = 0; i < 6; ++i) {
     int s = down ? i : 5 - i;
@@ -886,7 +908,25 @@ void App::touchGuitar(const TouchEv& t) {
     guitarPluck(s, vel, k * kStrumMs[gtrSpeed_], dead);
     ++k;
   }
-  if (k) p_->vibrate(4, 70);
+  if (k) buzz(4, 70);
+}
+void App::touchGuitar(const TouchEv&) {
+  bool seen[2] = {false, false};
+  for (int i = 0; i < nPts_; ++i) {
+    const TouchPt& pt = pts_[i];
+    int slot = -1;
+    for (int k = 0; k < 2; ++k) if (gf_[k].on && gf_[k].id == pt.id) slot = k;
+    bool isNew = slot < 0;
+    if (isNew) {
+      if ((pt.x - layout::kCX) * (pt.x - layout::kCX) + (pt.y - layout::kCY) * (pt.y - layout::kCY) >= layout::kRingInner * layout::kRingInner) continue;  // bezel
+      for (int k = 0; k < 2; ++k) if (!gf_[k].on) { slot = k; break; }
+      if (slot < 0) continue;
+      gf_[slot].on = true; gf_[slot].id = pt.id;
+    }
+    seen[slot] = true;
+    guitarFinger(pt, slot, isNew);
+  }
+  for (int k = 0; k < 2; ++k) if (gf_[k].on && !seen[k]) gf_[k].on = false;
 }
 void App::ringGuitar(int idx) {
   switch (idx) {
@@ -901,7 +941,7 @@ void App::yellowGuitar() {
   e_->gtrSetTone(gtrTone_);
   toast(kToneNames[gtrTone_]);
 }
-void App::leaveGuitar() { e_->gtrDamp(); }
+void App::leaveGuitar() { e_->gtrDamp(); gf_[0].on = gf_[1].on = false; }
 void App::updGuitar(const EngineMeters&) {
   m_.program = gtrTone_;
   m_.programName = kToneNames[gtrTone_];
@@ -941,7 +981,7 @@ void App::touchGrid(const TouchEv& t) {
     static char b[12];
     snprintf(b, sizeof b, "SCENE %c", 'A' + sc);
     toast(b);
-    p_->vibrate(10, 140);
+    buzz(10, 140);
     return;
   }
   int tr, s;
@@ -959,12 +999,12 @@ void App::touchGrid(const TouchEv& t) {
     e_->gridRecord(tr, s);
     e_->touch(false, 0.5f, 0.5f);
     toast("REC NEXT BAR");
-    p_->vibrate(20, 180);
+    buzz(20, 180);
     return;
   }
   if (empty) { toast("EMPTY"); return; }
   e_->gridToggle(tr, s);
-  p_->vibrate(8, 120);
+  buzz(8, 120);
 }
 void App::ringGrid(int idx) {
   if (gv_.recPhase != 0) { e_->gridCancelRecord(); e_->touch(false, 0.5f, 0.5f); toast("REC CANCEL"); return; }
