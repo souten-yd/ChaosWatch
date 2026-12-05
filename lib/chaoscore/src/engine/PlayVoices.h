@@ -97,8 +97,8 @@ struct KeyVoice {
     const float inv = 1.f / sr;
     const float dt = f * inv;
     for (int i = 0; i < n; ++i) {
-      // amp attack ramp (kills the click of an instant start)
-      att += (1.f - att) * 0.05f;
+      // amp attack ramp (just enough to avoid a click)
+      att += (1.f - att) * 0.25f;  // 0.12 ms time constant: the key sounds on its first samples
       float s = 0, g = 0;
       switch (timbre) {
         case KT_EPIANO: {

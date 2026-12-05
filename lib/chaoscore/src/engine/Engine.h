@@ -10,7 +10,7 @@
 namespace cw {
 
 constexpr int kSampleRate = 32000;  // engine output rate (Hz)
-constexpr int kBlock = 256;         // samples per render() call on device
+constexpr int kBlock = 128;         // samples per render() call on device (4 ms: a command waits at most one block)
 
 struct EngineMeters {
   float level;       // smoothed output RMS 0..1

@@ -64,56 +64,54 @@ void piano(const Frame& f, const PlayPal& p) {
 }
 
 // ---------------------------------------------------------------------- GUITAR
+// Left half: the 8 chords of the key stacked top to bottom - the row under the finger lights up
+// and stays selected after the finger leaves. Right half: the strings.
 void guitar(const Frame& f, const PlayPal& p) {
   Gfx& g = f.g; const UiModel& m = f.m;
   for (int i = 0; i < kNumChips; ++i) {
     int x, y, w, h;
-    layout::guitarChipRect(i, x, y, w, h);
+    layout::guitarRowRect(i, x, y, w, h);
     Col q = p.trk[m.chordQual[i] > 2 ? 2 : m.chordQual[i]];
     bool sel = i == m.chordSel;
     if (sel) {
-      rrect(g, (float)x, (float)y, (float)w, (float)h, 7, q);
-      pixText(g, x + w * 0.5f, y + 8.f, m.chordLabel[i], 2.5f, p.inkOnTrack ? p.bg : p.panel, 0);
+      rrect(g, (float)x, (float)y, (float)w, (float)h, 9, q);
+      pixText(g, x + 14.f, y + h * 0.5f - 10.f, m.chordLabel[i], 3, p.inkOnTrack ? p.bg : p.panel, -1);
+      disc(g, x + w - 12.f, y + h * 0.5f, 4, p.inkOnTrack ? p.bg : p.panel);
     } else {
-      rframe(g, (float)x, (float)y, (float)w, (float)h, 7, mix(p.bg, q, 0.55f), p.panel);
-      pixText(g, x + w * 0.5f, y + 8.f, m.chordLabel[i], 2.5f, q, 0);
+      rframe(g, (float)x, (float)y, (float)w, (float)h, 9, mix(p.bg, q, 0.5f), p.panel);
+      pixText(g, x + 14.f, y + h * 0.5f - 10.f, m.chordLabel[i], 3, q, -1);
     }
   }
-  // strings (cut by the round face); the left 24% is the dead-mute zone
+  wline(g, layout::kGtrSplitX, 58, layout::kGtrSplitX, 404, 1, p.line);
   for (int s = 0; s < 6; ++s) {
-    float y = layout::guitarStringY(s), hl = layout::guitarStringHalf(s);
+    float y = layout::guitarStringY(s), x0 = (float)layout::kStringX0, x1 = layout::guitarStringX1(s);
     float lit = m.stringLit[s] * (1.f / 255.f);
     if (f.stepped) lit = lit > 0.4f ? 1.f : 0.f;
     float th = 1.f + (5 - s) * 0.55f;
-    Col col = mix(p.dim, p.hot, lit);
-    float zx = CX - hl + 0.24f * 2.f * hl;
     bool played = m.chordFret[s] >= 0;
-    if (!played) col = mix(p.bg, p.dim, 0.5f);
-    // vibration: a few segments displaced by a decaying sine
+    Col col = played ? mix(p.dim, p.hot, lit) : mix(p.bg, p.dim, 0.5f);
+    float amp = lit * 6.f;
     const int seg = 8;
-    float amp = lit * 5.f * (f.stepped ? 1.f : 1.f);
-    float px = CX - hl, py = y;
+    float px = x0, py = y;
     for (int k = 1; k <= seg; ++k) {
-      float xx = CX - hl + 2.f * hl * k / seg;
+      float xx = x0 + (x1 - x0) * k / seg;
       float yy = y + amp * fsin(k * 80.f + f.sec * 900.f) * fsin(180.f * k / seg);
       wline(g, px, py, xx, yy, th, col);
       px = xx; py = yy;
     }
-    // mute zone marks
-    if (m.palmMute) { for (int k = 0; k < 3; ++k) rectf(g, CX + hl - 40.f + k * 8.f, y - 3.f, 4, 6, p.trk[1]); }
+    float zx = x0 + 0.2f * (x1 - x0);  // dead-mute strip
+    wline(g, zx, y - 14, zx, y + 14, 1, p.line);
+    if (m.palmMute) { for (int k = 0; k < 3; ++k) rectf(g, x1 - 38.f + k * 8.f, y - 3.f, 4, 6, p.trk[1]); }
     char t[4];
     if (played) snprintf(t, sizeof t, "%d", m.chordFret[s] + m.capo); else snprintf(t, sizeof t, "X");
-    pixText(g, CX + hl - 2.f, y - 18.f, t, 2, played ? p.ink : p.dim, 1);
-    wline(g, zx, y - 12, zx, y + 12, 1, p.line);
+    pixText(g, x1 - 2.f, y - 22.f, t, 2, played ? p.ink : p.dim, 1);
   }
-  pixText(g, CX - 80.f, 290.f, "MUTE", 1.5f, p.dim, 0);  // little label inside the mute strip
-  if (m.strumDir != 0) {
-    float ay = 150.f;
-    arrowHead(g, CX + 150.f, ay + (m.strumDir > 0 ? 8.f : -8.f), m.strumDir > 0 ? 90.f : -90.f, 12.f, p.hot);
-  }
+  pixText(g, layout::kStringX0 + 22.f, 392.f, "MUTE", 1.5f, p.dim, 0);
+  if (m.strumDir != 0)
+    arrowHead(g, 380.f, 84.f + (m.strumDir > 0 ? 6.f : -6.f), m.strumDir > 0 ? 90.f : -90.f, 12.f, p.hot);
   char b[28];
   snprintf(b, sizeof b, "%s  CAPO %d%s", m.toneName ? m.toneName : "", m.capo, m.palmMute ? "  PM" : "");
-  pixText(g, CX, 404, b, 2, p.ink, 0);
+  pixText(g, CX, 412, b, 2, p.ink, 0);
 }
 
 // ------------------------------------------------------------------------ GRID

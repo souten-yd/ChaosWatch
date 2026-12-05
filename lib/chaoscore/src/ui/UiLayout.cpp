@@ -74,40 +74,41 @@ int pianoKeyAt(int px, int py) {
 }
 
 // ------------------------------------------------------------------ GUITAR
-void guitarChipRect(int i, int& x, int& y, int& w, int& h) {
-  int row = i / 4, col = i % 4;
-  h = 30;
-  if (row == 0) { w = 54; y = 64; x = kCX - 112 + col * 56; }
-  else { w = 62; y = 100; x = kCX - 128 + col * 64; }
+int guitarChordRow(int py) {
+  int r = (py - kChordTop) / kChordRowH;
+  if (py < kChordTop) r = 0;
+  return r < 0 ? 0 : (r > 7 ? 7 : r);
 }
-int guitarChordAt(int px, int py) {
-  if (radiusOf(px, py) >= (float)kRingInner) return -1;
-  for (int i = 0; i < 8; ++i) {
-    int x, y, w, h;
-    guitarChipRect(i, x, y, w, h);
-    if (px >= x - 2 && px < x + w + 2 && py >= y - 2 && py < y + h + 4) return i;
-  }
-  return -1;
+static float chordHalfWidthAt(float dy) {
+  float v = (float)(kRingInner * kRingInner) - dy * dy;
+  return v > 0 ? sqrtf(v) : 0.f;
+}
+void guitarRowRect(int row, int& x, int& y, int& w, int& h) {
+  y = kChordTop + row * kChordRowH;
+  h = kChordRowH - 4;
+  float d0 = fabsf((float)y - kCY), d1 = fabsf((float)(y + h) - kCY);
+  float half = chordHalfWidthAt(d0 > d1 ? d0 : d1);
+  x = (int)(kCX - half) + 6;
+  w = kGtrSplitX - 6 - x;
 }
 float guitarStringY(int s) { return (float)(kStringY0 + kStringDY * s); }
-float guitarStringHalf(int s) {
-  float dy = guitarStringY(s) - (float)kCY;
-  float h = sqrtf((float)(kRingInner * kRingInner) - dy * dy) - 14.f;
-  return h < 20.f ? 20.f : h;
+float guitarStringX1(int s) {
+  float x = kCX + chordHalfWidthAt(guitarStringY(s) - kCY) - 12.f;
+  return x < kStringX0 + 40.f ? kStringX0 + 40.f : x;
 }
 int guitarStringAt(int px, int py) {
-  if (radiusOf(px, py) >= (float)kRingInner) return -1;
+  if (radiusOf(px, py) >= (float)kRingInner || px < kGtrSplitX) return -1;
   int best = -1;
-  float bd = 21.f;
+  float bd = 27.f;
   for (int s = 0; s < 6; ++s) {
     float d = fabsf((float)py - guitarStringY(s));
-    if (d < bd && fabsf((float)(px - kCX)) <= guitarStringHalf(s) + 12.f) { bd = d; best = s; }
+    if (d < bd && (float)px <= guitarStringX1(s) + 12.f) { bd = d; best = s; }
   }
   return best;
 }
 bool guitarMuteZone(int px, int s) {
-  float h = guitarStringHalf(s);
-  return (float)px < kCX - h + 0.24f * 2.f * h;
+  float x0 = (float)kStringX0, x1 = guitarStringX1(s);
+  return (float)px < x0 + 0.2f * (x1 - x0);
 }
 
 // ------------------------------------------------------------------ GRID

@@ -108,11 +108,23 @@ except GRID recording, which uses it as the XY instrument (yellow tap in GRID = 
   STAB (saw x3) and BELL (FM) are the GRID chord / melody timbres. Chord button: `Engine::chordNotes` (scale degrees +2/+4/+6).
 * GUITAR: 6 `GtrString` (512-float delay lines, internal RAM). Loop = 2-point average + first-order all-pass for the fractional
   delay, loop gain from the wanted -60 dB time (STEEL 2.6 s, NYLON 1.7 s, ELEC 3.6 s, palm mute 0.28 s, dead mute 0.05 s).
-  Chord shapes: `engine/Chords.h` (open voicings + movable E / A shapes). A stroke triggers every string the finger crosses
-  between two touch samples, staggered by the SPEED setting.
+  Chord shapes: `engine/Chords.h` (open voicings + movable E / A shapes). Screen: left half = the 8 chords stacked top to bottom
+  (`guitarChordRow`, chosen by the finger's height, sticky), right half = strings. A stroke triggers every string the finger crosses
+  between two touch samples, staggered by the SPEED setting. `App::onTouches` takes 2 fingers (a finger belongs to the half it started in).
 * GRID: 5 x 4 `Clip`s. A clip is either note events over one bar (scale degrees, so they follow key / scale; DRUMS and SAMPLE use
   pad / slice numbers) or a recorded gesture (`x[192] y[192] down[24]` = the same data as a loop layer, 4 slots, played by its own
   `Performer`). All state changes are quantized to the bar line (`gridBoundary`). Recording uses the live performer for exactly
   one bar and the clip starts on the following bar. While any cell plays, the KAOS loop layers are paused.
 * Persistence: `Settings3` (V2 + 12 bytes) in the `cfg` key; `Platform::saveBlob/loadBlob("grid")` for the clips
   (`'CWG'`, version, 20-bit mask of PARTY cells that were cleared, then the recorded clips, 411 bytes each, max 1652 bytes).
+
+## Touch panel, latency, touch sound
+* The StopWatch has either a CST820 (M5GFX `Touch_CST816S`: 1 point; a second finger makes the driver return 0 points) or a CST9217
+  (`Touch_CST9217`, `max_touch_points = 2`); M5GFX picks the driver at boot by probing the I2C address. `InputHal::pollTouch` forwards up
+  to 2 fingers; GUITAR works with both (the left choice is held, so a 1-point panel plays "choose, lift, strum").
+* The "pi" on touch was the haptic motor: `M5.Power.setVibration` drives the motor with a 2 kHz PWM, which is audible. All haptics now go
+  through `App::buzz()` and are off unless Settings -> TAP SND is ON (V3 tail byte `tapSound`, 0 in older blobs).
+* Note latency chain: touch sample -> `App::onTouches` -> `Engine::keyOn` (command queue, applied at the next block start) -> block render ->
+  speaker queue (2 blocks) -> I2S DMA ring. Changes: `kBlock` 256 -> 128 (4 ms), DMA ring 8 -> 4 buffers (16 ms), the touch panel is read every
+  4 ms while the UI task waits for the next frame and once more after the render (before the panel transfer), no haptic I2C writes on a key press.
+  `host/latency.cpp` prints the engine side (first audible sample < 0.1 ms: the attack was never the problem).

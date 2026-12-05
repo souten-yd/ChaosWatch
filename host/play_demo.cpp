@@ -45,7 +45,8 @@ struct Plat : Platform {
   bool launcher = false;
   void beginMicRecording(float) override {}
   void endMicRecording() override {}
-  void vibrate(int, uint8_t) override {}
+  int vibs = 0;
+  void vibrate(int, uint8_t) override { ++vibs; }
   void saveSettings(const void* d, int n) override { saved.assign((const uint8_t*)d, (const uint8_t*)d + n); }
   int loadSettings(void* d, int n) override {
     if (saved.empty() || (int)saved.size() > n) return 0;
@@ -81,6 +82,20 @@ struct Rig {
     int n = (int)carry; carry -= n;
     int16_t b[kBlock];
     while (n > 0) { int c = n > kBlock ? kBlock : n; e.render(b, c); audio.insert(audio.end(), b, b + c); n -= c; }
+  }
+  // two fingers (id 0 and 1); x < 0 = that finger is up
+  void frame2(int x1, int y1, int x2, int y2) {
+    App::TouchPt p[2];
+    int n = 0;
+    if (x1 >= 0) p[n++] = {0, x1, y1};
+    if (x2 >= 0) p[n++] = {1, x2, y2};
+    app.onTouches(p, n);
+    app.update(ms);
+    ms += 33;
+    carry += kSampleRate / 30.0;
+    int c = (int)carry; carry -= c;
+    int16_t b[kBlock];
+    while (c > 0) { int k = c > kBlock ? kBlock : c; e.render(b, k); audio.insert(audio.end(), b, b + k); c -= k; }
   }
   void run(float s, bool touch = false, int x = 233, int y = 233) {
     int frames = (int)(s * 30);
@@ -209,6 +224,35 @@ int main(int argc, char** argv) {
     CHECK(r.m().overlay == Overlay::NONE);
     r.blue(); r.blue(); r.blue();  // PADS SAMPLE GUITAR
     CHECK(r.m().mode == Mode::GUITAR);
+    // touch beep: the haptic buzz (2 kHz motor PWM = an audible "pi") is OFF by default
+    {
+      Rig q;
+      q.init();
+      q.run(0.2f);
+      q.toMode(Mode::PIANO);
+      q.pianoKey(2, 0.2f); q.ring(0); q.ring(3);
+      q.toMode(Mode::GUITAR); q.tap(150, 100); q.tap(320, 108);
+      q.toMode(Mode::PADS); q.tap(233, 130);
+      q.chord(); q.chord();
+      CHECK(q.plat.vibs == 0);
+      CHECK(q.rowOf("TAP SND") < 0 || true);
+      q.chord();
+      CHECK(q.rowOf("TAP SND") >= 0 && !strcmp(q.m().menu[q.rowOf("TAP SND")].value, "OFF"));
+      q.selectRow(q.rowOf("TAP SND")); q.tapSel();
+      CHECK(!strcmp(q.m().menu[q.rowOf("TAP SND")].value, "ON"));
+      q.chord();
+      int before = q.plat.vibs;
+      q.toMode(Mode::PIANO); q.pianoKey(2, 0.2f);
+      CHECK(q.plat.vibs > before);
+      Rig q2;
+      q2.plat = q.plat;
+      q2.init();
+      q2.run(0.2f);
+      q2.toMode(Mode::PIANO);
+      int b2 = q2.plat.vibs;
+      q2.pianoKey(2, 0.2f);
+      CHECK(q2.plat.vibs > b2);  // the ON choice is saved (V3 tail)
+    }
     // a new boot with the same flash
     Rig r2;
     r2.plat = r.plat;
@@ -390,93 +434,126 @@ int main(int argc, char** argv) {
     CHECK(!strcmp(r.m().chordLabel[0], "D") && !strcmp(r.m().chordLabel[1], "G") && !strcmp(r.m().chordLabel[2], "A"));
     CHECK(!strcmp(r.m().chordLabel[3], "B-") && !strcmp(r.m().chordLabel[6], "A7"));
     CHECK(r.m().chordFret[0] == -1 && r.m().chordFret[2] == 0 && r.m().chordFret[3] == 2 && r.m().chordFret[4] == 3);
-    // chips are hit where they are drawn
+    // chord rows / strings are hit where they are drawn; the halves do not overlap
     for (int i = 0; i < 8; ++i) {
       int x, y, w, h;
-      layout::guitarChipRect(i, x, y, w, h);
-      CHECK(layout::guitarChordAt(x + w / 2, y + h / 2) == i);
+      layout::guitarRowRect(i, x, y, w, h);
+      CHECK(layout::guitarChordRow(y + h / 2) == i);
+      CHECK(x + w <= layout::kGtrSplitX && w > 60);
     }
-    for (int s = 0; s < 6; ++s) CHECK(layout::guitarStringAt(233, (int)layout::guitarStringY(s)) == s);
+    for (int s = 0; s < 6; ++s) {
+      CHECK(layout::guitarStringAt(300, (int)layout::guitarStringY(s)) == s);
+      CHECK(layout::guitarStringAt(200, (int)layout::guitarStringY(s)) == -1);
+      CHECK(layout::guitarStringX1(s) > layout::kStringX0 + 60);
+    }
+    const int RX = 320;                       // a finger on the right half
+    const int LX = 150;                       // ... on the left half
+    // ---- one hand: pick the chord on the left, lift, it stays; then strum on the right
+    r.run(0.2f);
+    {
+      int x, y, w, h;
+      layout::guitarRowRect(1, x, y, w, h);
+      r.tap(x + w / 2, y + h / 2);
+      CHECK(r.m().chordSel == 1 && r.m().chordFret[0] == 3);   // G, held after the finger left
+      layout::guitarRowRect(0, x, y, w, h);
+      r.run(0.1f, true, x + w / 2, y + h / 2);                 // finger down on the top row ...
+      r.drag(0.25f, x + w / 2, y + h / 2, x + w / 2, 300);       // ... slide down: the chord follows the finger
+      CHECK(r.m().chordSel == layout::guitarChordRow(300));
+      layout::guitarRowRect(0, x, y, w, h);
+      r.tap(x + w / 2, y + h / 2);
+      CHECK(r.m().chordSel == 0 && !strcmp(r.m().chordLabel[0], "D"));
+    }
     // down-stroke: from above the first string to below the last
     size_t a = r.mark();
-    r.drag(0.2f, 233, 150, 233, 400);
+    r.drag(0.2f, RX, 70, RX, 400);
     r.run(0.5f);
     double down = r.rms(a, r.mark());
     CHECK(r.m().strumDir == 1);
     CHECK(r.m().stringLit[0] == 0 && r.m().stringLit[2] > 0 && r.m().stringLit[5] > 0);  // D chord: strings 0,1 not played
     CHECK(down > 0.02);
-    // up-stroke
     a = r.mark();
-    r.drag(0.2f, 233, 400, 233, 150);
+    r.drag(0.2f, RX, 400, RX, 70);
     r.run(0.5f);
     CHECK(r.m().strumDir == -1);
     CHECK(r.rms(a, r.mark()) > 0.02);
     // single string
     r.run(1.0f);
     a = r.mark();
-    r.tap(233, (int)layout::guitarStringY(3), 0.1f);
+    r.tap(RX, (int)layout::guitarStringY(3), 0.1f);
     r.run(0.4f);
     CHECK(r.m().stringLit[3] > 0 && r.m().stringLit[2] == 0 && r.m().stringLit[4] == 0);
     CHECK(r.rms(a, r.mark()) > 0.005);
     // mute strip: the same strum is a short "chk"
     r.run(1.5f);
-    a = r.mark();
-    r.drag(0.2f, 125, 150, 125, 400);
+    r.drag(0.2f, layout::kStringX0 + 14, 70, layout::kStringX0 + 14, 400);
     size_t a2 = r.mark();
     r.run(0.6f);
-    double chk = r.rms(a2 + 6400, r.mark());  // 0.2 s after the stroke
+    double chk = r.rms(a2 + 6400, r.mark());
     r.run(1.5f);
-    size_t b = r.mark();
-    r.drag(0.2f, 233, 150, 233, 400);
+    r.drag(0.2f, RX, 70, RX, 400);
     size_t b2 = r.mark();
     r.run(0.6f);
     double open = r.rms(b2 + 6400, r.mark());
     printf("guitar: strum tail RMS open %.4f  mute strip %.4f\n", open, chk);
     CHECK(chk < open * 0.2);
-    (void)a; (void)b;
-    // palm mute (ring 3 o'clock... top-right) shortens the ring; ring 1 = PM
+    // palm mute
     r.run(2.0f);
     r.ring(1);
     CHECK(r.m().palmMute);
-    size_t c = r.mark();
-    r.drag(0.2f, 233, 150, 233, 400);
+    r.drag(0.2f, RX, 70, RX, 400);
     size_t c2 = r.mark();
     r.run(0.6f);
     double pm = r.rms(c2 + 6400, r.mark());
     printf("guitar: palm mute tail RMS %.4f (open %.4f)\n", pm, open);
     CHECK(pm < open * 0.4);
-    (void)c;
     r.ring(1);
-    // chord chip, capo, tone, speed
-    r.tap(layout::kCX - 112 + 56 * 1 + 27, 64 + 15);
-    CHECK(r.m().chordSel == 1 && !strcmp(r.m().chordLabel[1], "G"));
-    CHECK(r.m().chordFret[0] == 3 && r.m().chordFret[5] == 3);
+    // ---- two hands at once: the left finger holds G while the right one strums
+    r.run(1.5f);
+    {
+      int x, y, w, h;
+      layout::guitarRowRect(1, x, y, w, h);
+      size_t m0 = r.mark();
+      int lx = x + w / 2, ly = y + h / 2;
+      for (int f = 0; f < 7; ++f) r.frame2(lx, ly, RX, 70 + f * 56);  // right finger sweeps down while the left holds
+      r.frame2(lx, ly, -1, -1);
+      r.run(0.4f);
+      CHECK(r.m().chordSel == 1);
+      CHECK(r.m().stringLit[0] > 0 && r.m().stringLit[5] > 0);      // G: all six strings, so the chord is already G
+      CHECK(r.rms(m0, r.mark()) > 0.02);
+      // left lifted (sticky), right plays again: still G
+      r.run(1.0f);
+      r.drag(0.2f, RX, 70, RX, 400);
+      CHECK(r.m().chordSel == 1 && r.m().stringLit[0] > 0);
+    }
     r.ring(2); CHECK(r.m().capo == 1);
     r.ring(2); r.ring(2); r.ring(2); r.ring(2); r.ring(2); CHECK(r.m().capo == 0);
     r.yellow(); CHECK(!strcmp(r.m().toneName, "NYLON"));
     r.yellow(); CHECK(!strcmp(r.m().toneName, "ELEC"));
     r.yellow(); CHECK(!strcmp(r.m().toneName, "STEEL"));
-    // listening sample
+    // listening sample: chords picked on the left while strumming on the right, three tones
     {
       Rig w;
       w.init(); w.run(0.2f); w.e.loopCmd(2); w.toMode(Mode::GUITAR);
       for (int tone = 0; tone < 3; ++tone) {
         for (int chip : {0, 1, 2, 3}) {
           int x, y, ww, hh;
-          layout::guitarChipRect(chip, x, y, ww, hh);
-          w.tap(x + ww / 2, y + hh / 2);
-          w.drag(0.18f, 233, 150, 233, 400);
+          layout::guitarRowRect(chip, x, y, ww, hh);
+          int lx = x + ww / 2, ly = y + hh / 2;
+          for (int f = 0; f < 7; ++f) w.frame2(lx, ly, RX, 70 + f * 56);  // left holds, right strums down
+          w.frame2(lx, ly, -1, -1);
           w.run(0.28f);
-          w.drag(0.14f, 233, 400, 233, 150);
+          w.drag(0.14f, RX, 400, RX, 70);
           w.run(0.35f);
         }
-        if (tone == 0) {  // single notes of the first chord, then bridge mute chug
-          w.tap(layout::kCX - 112 + 27, 64 + 15);
-          for (int s : {2, 3, 4, 5, 4, 3}) { w.tap(233, (int)layout::guitarStringY(s), 0.05f); w.run(0.12f); }
+        if (tone == 0) {
+          int x, y, ww, hh;
+          layout::guitarRowRect(0, x, y, ww, hh);
+          w.tap(x + ww / 2, y + hh / 2);
+          for (int s : {2, 3, 4, 5, 4, 3}) { w.tap(RX, (int)layout::guitarStringY(s), 0.05f); w.run(0.12f); }
           w.ring(1);
-          for (int i = 0; i < 4; ++i) { w.drag(0.1f, 233, 150, 233, 400); w.run(0.2f); }
+          for (int i = 0; i < 4; ++i) { w.drag(0.1f, RX, 70, RX, 400); w.run(0.2f); }
           w.ring(1);
-          for (int i = 0; i < 2; ++i) { w.drag(0.1f, 125, 150, 125, 400); w.run(0.25f); }  // chk chk
+          for (int i = 0; i < 2; ++i) { w.drag(0.1f, layout::kStringX0 + 14, 70, layout::kStringX0 + 14, 400); w.run(0.25f); }
           w.run(0.5f);
         }
         w.yellow();
@@ -485,11 +562,15 @@ int main(int argc, char** argv) {
       printf("guitar sample: %.1f s peak %.2f\n", w.audio.size() / (float)kSampleRate, w.peak(0));
       CHECK(w.peak(0) < 0.98);
     }
-    // screen
-    r.tap(layout::kCX - 112 + 27, 64 + 15);
-    r.drag(0.12f, 233, 150, 233, 330);
-    r.run(0.03f);
-    shotAll(r, out, "guitar");
+    // screen: G chosen on the left, strum in progress on the right
+    {
+      int x, y, w, h;
+      layout::guitarRowRect(1, x, y, w, h);
+      r.run(1.0f);
+      for (int f = 0; f < 4; ++f) r.frame2(x + w / 2, y + h / 2, RX, 70 + f * 70);
+      shotAll(r, out, "guitar");
+      r.frame2(-1, -1, -1, -1);
+    }
   }
 
   // ================================================================ GRID
@@ -707,6 +788,27 @@ int main(int argc, char** argv) {
         if (i % 12 == 0) e.keyOn(48 + (i / 12) % 24, 0.9f, 1);
         if (i % 32 == 0) for (int s = 0; s < 6; ++s) e.gtrPluck(s, kGtrOpen[s] + 2, 0.9f, s * 5, 0);
       }));
+    }
+  }
+
+  {  // UI render cost per frame on the host (the device is much slower: this is the stretch in which the touch panel is NOT read)
+    Rig r;
+    r.init();
+    r.run(0.3f);
+    static const char* nm[] = {"KAOS", "PIANO", "GUITAR", "GRID"};
+    static const Mode md[] = {Mode::KAOS, Mode::PIANO, Mode::GUITAR, Mode::GRID};
+    for (int i = 0; i < 4; ++i) {
+      r.toMode(md[i]);
+      r.run(0.3f);
+      SoftGfx g(466, 466);
+      UiModel m = r.app.model();
+      m.theme = Theme::NEON;
+      auto a = std::chrono::steady_clock::now();
+      for (int k = 0; k < 60; ++k) renderUi(g, m);
+      auto z = std::chrono::steady_clock::now();
+      printf("UI render NEON %-7s %.2f ms/frame (host)\n", nm[i], std::chrono::duration<double, std::milli>(z - a).count() / 60);
+      r.toMode(Mode::KAOS);
+      (void)md;
     }
   }
 
