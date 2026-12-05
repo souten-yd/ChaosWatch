@@ -17,6 +17,14 @@
 #include "hal/InputHal.h"
 #include "hal/MicRecorder.h"
 
+#ifdef CW_LAUNCHER
+#include "launcher/back.h"
+#include "launcher/launcher_shim.h"
+#ifndef CW_VERSION
+#define CW_VERSION "0.1.0"
+#endif
+#endif
+
 using namespace cwhal;
 
 static cw::Engine g_engine;
@@ -36,6 +44,9 @@ static uint32_t g_nextLogMs = 0;
 static uint32_t g_maxFrameUs = 0, g_sumRenderUs = 0, g_sumPushUs = 0;
 
 void setup() {
+#ifdef CW_LAUNCHER
+  launcher::begin("chaoswatch", CW_VERSION);  // 1 回きりの起動: 以後のリセットはランチャーへ戻る
+#endif
   auto cfg = M5.config();
   cfg.serial_baudrate = 115200;
   cfg.clear_display = true;
@@ -67,6 +78,13 @@ void setup() {
 }
 
 void loop() {
+#ifdef CW_LAUNCHER
+  static bool confirmed = false;
+  if (!confirmed && millis() > 30000) {
+    confirmed = true;
+    launcher::confirm();
+  }
+#endif
   // ---- frame pacing: cap at ~60 fps, always yield at least 1 tick ----------------------
   uint32_t now = millis();
   uint32_t since = now - g_lastFrameMs;
