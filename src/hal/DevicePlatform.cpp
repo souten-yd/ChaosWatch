@@ -28,8 +28,11 @@ void DevicePlatform::begin(MicRecorder* mic) {
   if (!prefsOk_) Serial.println("[nvs] Preferences.begin FAILED");
 #ifdef CW_BOARD_CORES3
   vibAvailable_ = false;  // the CoreS3 has no vibration motor: vibrate() does nothing
-  // The other OTA slot holds the original companion firmware when this app was installed over it. Checked once, here.
-  const esp_partition_t* other = esp_ota_get_next_update_partition(nullptr);
+  // "Back" boots the companion firmware, which lives in ota_0 (app0, 0x10000). The CoreS3 may hold three apps
+  // (partitions/cores3_3apps.csv: ota_0 companion, ota_1 another app, ota_2 ChaosWatch), so the next update slot is not
+  // necessarily the companion: name ota_0 explicitly, and fall back to the next slot when ota_0 is the one running.
+  const esp_partition_t* other = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_APP_OTA_0, nullptr);
+  if (!other || other == esp_ota_get_running_partition()) other = esp_ota_get_next_update_partition(nullptr);
   esp_app_desc_t desc;
   if (other && esp_ota_get_partition_description(other, &desc) == ESP_OK) {
     esp_ota_img_states_t st;
