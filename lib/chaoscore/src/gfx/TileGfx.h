@@ -34,6 +34,8 @@ class TileGfx : public Gfx {
     uint32_t pushPx = 0; int pushRects = 0;  // pixels / rectangles flushed to the panel this frame
     int passes = 0;                 // 1 = one full draw, 2 = hash pass + clipped / full draw
     int dirtyTiles = 0;
+    int bands = 0;                  // band work buffers drawn this frame (0 = rectangles were drawn straight into the target)
+    uint32_t bandDrawUs = 0, bandCopyUs = 0;  // time drawing into the bands / copying the bands to the target (needs a clock)
   };
 
   explicit TileGfx(Gfx& inner, uint32_t (*clock)() = nullptr) : in_(inner), clock_(clock) { memset(prev_, 0, sizeof prev_); }
@@ -41,13 +43,20 @@ class TileGfx : public Gfx {
 
   // Command buffer for the recording pass (device: PSRAM). Without one, retained mode is off (every frame is a full draw).
   void setCommandBuffer(void* mem, int capacity) { cmds_ = (Cmd*)mem; cap_ = mem ? capacity : 0; }
+  // Band mode (default on when the target offers a band buffer, see Gfx::bandPixels): every redraw is recorded first, then replayed
+  // band by band into a small fast work buffer (device: internal RAM) and copied to the target line by line, instead of
+  // rasterising thousands of small spans into the slow PSRAM framebuffer. Needs the command buffer.
+  void setStrips(bool on) { strip_ = on; }
+  bool strips() const { return strip_ && cap_ > 0 && in_.bandPixels() >= kTile * 466 / 16; }
   static constexpr int kCmdBytes = 40;  // sizeof(Cmd), for sizing the buffer
 
   template <class F> void frame(F&& draw) {
     st_ = Stats();
     for (int i = 0; i < kTiles; ++i) hash_[i] = 2166136261u;
     mark_ = now();
-    bool two = cap_ > 0 && havePrev_ && lastDirty_ * 10 < kTiles * 6 && ++sinceFull_ < 180;
+    const bool band = strips();
+    // band mode always records first; otherwise only a mostly static frame is worth recording
+    bool two = band || (cap_ > 0 && havePrev_ && lastDirty_ * 10 < kTiles * 6 && ++sinceFull_ < 180);
     uint32_t t0 = now();
     ncmd_ = 0; overflow_ = false;
     if (two) {
@@ -61,7 +70,9 @@ class TileGfx : public Gfx {
         analyze();
         uint32_t t1 = now();
         st_.cmds = ncmd_;
-        if (st_.dirtyTiles * 10 > kTiles * 6) replay(0, 0, 465, 465, false);
+        bool full = st_.dirtyTiles * 10 > kTiles * 6;
+        if (band && ++sinceFull_ >= 180) { full = true; sinceFull_ = 0; }
+        if (full) { if (band) replayBands(0, 0, 465, 465); else replay(0, 0, 465, 465, false); }
         else if (st_.dirtyTiles > 0) replayDirty();
         st_.pass2Us = now() - t1;
       }
@@ -290,34 +301,64 @@ class TileGfx : public Gfx {
   void replayDirty() {
     PixRect rs[16];
     int n = clusterDirty(rs, 16);
-    for (int i = 0; i < n; ++i) replay(rs[i].x0, rs[i].y0, rs[i].x1, rs[i].y1, true);
+    const bool band = strips();
+    for (int i = 0; i < n; ++i) { if (band) replayBands(rs[i].x0, rs[i].y0, rs[i].x1, rs[i].y1); else replay(rs[i].x0, rs[i].y0, rs[i].x1, rs[i].y1, true); }
   }
 
-  // Execute the recorded calls that touch the rectangle (x0,y0)-(x1,y1) (pixels, inclusive), clipped to it.
-  void replay(int x0, int y0, int x1, int y1, bool clip) {
-    ++st_.rects;
-    in_.beginBatch();
-    if (clip) in_.setClip(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
-    st_.pushPx += (uint32_t)(x1 - x0 + 1) * (uint32_t)(y1 - y0 + 1);
-    ++st_.pushRects;
+  // Execute the recorded calls that touch the rectangle (x0,y0)-(x1,y1) (pixels, inclusive) on `g`. `clip` = skip calls outside.
+  // `rectFill` = the fillScreen call becomes a fill of the rectangle (the target is clipped to it).
+  void run(Gfx& g, int x0, int y0, int x1, int y1, bool clip, bool rectFill) {
     for (int i = 0; i < ncmd_; ++i) {
       const Cmd& m = cmds_[i];
       if (clip && (m.bx1 < x0 || m.bx0 > x1 || m.by1 < y0 || m.by0 > y1)) { ++st_.skipped; continue; }
       ++st_.executed;
       const int16_t* v = m.v;
       switch (m.type) {
-        case P_SCREEN: if (clip) in_.fillRect(x0, y0, x1 - x0 + 1, y1 - y0 + 1, m.col); else in_.fillScreen(m.col); break;
-        case P_PIXEL: in_.drawPixel(v[0], v[1], m.col); break;
-        case P_LINE: in_.drawLine(v[0], v[1], v[2], v[3], m.col); break;
-        case P_RECT: if (m.da) in_.drawRect(v[0], v[1], v[2], v[3], m.col); else in_.fillRect(v[0], v[1], v[2], v[3], m.col); break;
-        case P_RRECT: if (m.db) in_.drawRoundRect(v[0], v[1], v[2], v[3], v[4], m.col); else in_.fillRoundRect(v[0], v[1], v[2], v[3], v[4], m.col); break;
-        case P_CIRCLE: if (m.da) in_.drawCircle(v[0], v[1], v[2], m.col); else in_.fillCircle(v[0], v[1], v[2], m.col); break;
-        case P_TRI: in_.fillTriangle(v[0], v[1], v[2], v[3], v[4], v[5], m.col); break;
-        case P_ARC: in_.fillArc(v[0], v[1], v[2], v[3], m.f0, m.f1, m.col); break;
+        case P_SCREEN: if (rectFill) g.fillRect(x0, y0, x1 - x0 + 1, y1 - y0 + 1, m.col); else g.fillScreen(m.col); break;
+        case P_PIXEL: g.drawPixel(v[0], v[1], m.col); break;
+        case P_LINE: g.drawLine(v[0], v[1], v[2], v[3], m.col); break;
+        case P_RECT: if (m.da) g.drawRect(v[0], v[1], v[2], v[3], m.col); else g.fillRect(v[0], v[1], v[2], v[3], m.col); break;
+        case P_RRECT: if (m.db) g.drawRoundRect(v[0], v[1], v[2], v[3], v[4], m.col); else g.fillRoundRect(v[0], v[1], v[2], v[3], v[4], m.col); break;
+        case P_CIRCLE: if (m.da) g.drawCircle(v[0], v[1], v[2], m.col); else g.fillCircle(v[0], v[1], v[2], m.col); break;
+        case P_TRI: g.fillTriangle(v[0], v[1], v[2], v[3], v[4], v[5], m.col); break;
+        case P_ARC: g.fillArc(v[0], v[1], v[2], v[3], m.f0, m.f1, m.col); break;
       }
     }
+  }
+
+  // Direct replay into the target, clipped to the rectangle (used when there is no band buffer).
+  void replay(int x0, int y0, int x1, int y1, bool clip) {
+    ++st_.rects;
+    in_.beginBatch();
+    if (clip) in_.setClip(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    st_.pushPx += (uint32_t)(x1 - x0 + 1) * (uint32_t)(y1 - y0 + 1);
+    ++st_.pushRects;
+    run(in_, x0, y0, x1, y1, clip, clip);
     if (clip) in_.clearClip();
     in_.endBatch();  // the device flushes just this rectangle
+  }
+
+  // Band replay: the rectangle is cut into bands of as many lines as the work buffer holds; each band gets the recorded calls
+  // that touch it (everything else is clipped by the work buffer's edges), then is copied to the target. One flush for the rectangle.
+  void replayBands(int x0, int y0, int x1, int y1) {
+    const int w = x1 - x0 + 1, rows = in_.bandPixels() / w;
+    if (rows < 1) { replay(x0, y0, x1, y1, true); return; }
+    ++st_.rects;
+    st_.pushPx += (uint32_t)w * (uint32_t)(y1 - y0 + 1);
+    ++st_.pushRects;
+    in_.beginBatch();
+    for (int y = y0; y <= y1; y += rows) {
+      int bh = y1 - y + 1 < rows ? y1 - y + 1 : rows;
+      uint32_t t = now();
+      Gfx* g = in_.bandOpen(x0, y, w, bh);
+      if (!g) continue;
+      run(*g, x0, y, x1, y + bh - 1, true, true);
+      uint32_t t2 = now();
+      in_.bandClose();
+      uint32_t t3 = now();
+      st_.bandDrawUs += t2 - t; st_.bandCopyUs += t3 - t2; ++st_.bands;
+    }
+    in_.endBatch();
   }
   static_assert(sizeof(Cmd) <= kCmdBytes, "kCmdBytes too small");
   Gfx& in_;
@@ -328,7 +369,7 @@ class TileGfx : public Gfx {
   bool overflow_ = false;
   uint32_t hash_[kTiles], prev_[kTiles];
   bool dirty_[kTiles] = {};
-  bool havePrev_ = false;
+  bool havePrev_ = false, strip_ = true;
   int lastDirty_ = kTiles, sinceFull_ = 0, bx0_ = 0, by0_ = 0, bx1_ = -1, by1_ = -1;
   uint32_t mark_ = 0;
   Stats st_;

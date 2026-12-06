@@ -31,6 +31,29 @@ class GfxM5 : public cw::Gfx {
     flushUs_ += micros() - t;
     ++flushes_;
   }
+  // Band work buffer (see cw::Gfx::bandOpen): an LGFX_Sprite over `mem` (internal RAM, `px` pixels of RGB565) that the renderer
+  // draws one band at a time; bandClose() pushes it into the panel framebuffer. Source of the copy: Panel_FrameBufferBase::writeImage
+  // (M5GFX 0.3.1, Panel_FrameBufferBase.inl) - with rotation 0, no transparency and the same colour depth (both RGB565 2 bytes,
+  // so `no_convert`) it is one memcpy per line into the PSRAM framebuffer, and it widens _range_mod like any other draw call.
+  bool initBand(lgfx::LovyanGFX& dst, void* mem, int px) {
+    if (!mem || px < 466 || dst.getColorDepth() != lgfx::rgb565_2Byte) return false;
+    dst_ = &dst;
+    spr_ = new lgfx::LGFX_Sprite(&dst);
+    band_ = new GfxM5(*spr_);
+    bandMem_ = (uint8_t*)mem; bandPx_ = px;
+    return true;
+  }
+  int bandPixels() const override { return bandMem_ ? bandPx_ : 0; }
+  cw::Gfx* bandOpen(int x, int y, int w, int h) override {
+    if (!bandMem_ || w < 1 || h < 1 || w * h > bandPx_) return nullptr;
+    spr_->setBuffer(bandMem_, w, h, 16);  // the buffer is ours (SpriteBuffer::Preallocated: never freed by M5GFX)
+    memset(bandMem_, 0, (size_t)w * h * 2);
+    band_->setOrigin(-x, -y);
+    bx_ = x; by_ = y;
+    return band_;
+  }
+  void bandClose() override { spr_->pushSprite(dst_, bx_ + ox_, by_ + oy_); }
+
   uint32_t takeFlushUs() { uint32_t v = flushUs_; flushUs_ = 0; return v; }
   uint32_t takeFlushes() { uint32_t v = flushes_; flushes_ = 0; return v; }
 
@@ -68,6 +91,11 @@ class GfxM5 : public cw::Gfx {
   lgfx::LGFXBase& d_;
   int ox_ = 0, oy_ = 0;
   uint32_t flushUs_ = 0, flushes_ = 0;
+  lgfx::LovyanGFX* dst_ = nullptr;
+  lgfx::LGFX_Sprite* spr_ = nullptr;
+  GfxM5* band_ = nullptr;
+  uint8_t* bandMem_ = nullptr;
+  int bandPx_ = 0, bx_ = 0, by_ = 0;
 };
 
 }  // namespace cwhal

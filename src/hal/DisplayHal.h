@@ -27,6 +27,9 @@ class DisplayHal {
   GfxM5 raw_;
   cw::TileGfx tile_;
   void* cmdMem_ = nullptr;
+  void* bandMem_ = nullptr;
+  bool bandOk_ = false;
+  int bandRows_ = 0;
   int ox_ = 0, oy_ = 0;
 };
 

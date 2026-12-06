@@ -35,6 +35,31 @@ bool DisplayHal::begin() {
   } else {
     Serial.println("[disp] retained mode OFF (build switch CW_RETAINED=0): every frame is drawn in full");
   }
+  // band work buffer (internal RAM, DMA-capable preferred): the renderer draws a rectangle band by band here, then each band is copied
+  // to the PSRAM framebuffer line by line (see GfxM5::initBand). -DCW_STRIP=0 goes back to drawing straight into the framebuffer.
+#ifndef CW_STRIP
+#define CW_STRIP 1
+#endif
+#ifndef CW_STRIP_ROWS
+#define CW_STRIP_ROWS 24
+#endif
+  bandOk_ = false;
+  if (CW_STRIP && CW_RETAINED && cmdMem_) {
+    for (int rows = CW_STRIP_ROWS; rows >= 8 && !bandOk_; rows /= 2) {
+      size_t bytes = (size_t)kCanvasW * rows * 2;
+      void* m = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+      if (!m) m = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      if (!m) continue;
+      if (raw_.initBand(M5.Display, m, kCanvasW * rows)) { bandOk_ = true; bandMem_ = m; bandRows_ = rows; }
+      else heap_caps_free(m);
+    }
+    tile_.setStrips(bandOk_);
+    Serial.printf("[disp] band buffer: %s (%d lines x %d px = %d B internal RAM)\n", bandOk_ ? "on" : "FAILED, drawing straight into the framebuffer",
+                  bandRows_, kCanvasW, bandRows_ * kCanvasW * 2);
+  } else {
+    tile_.setStrips(false);
+    Serial.println("[disp] band buffer OFF (build switch CW_STRIP=0 or retained mode off): drawing straight into the framebuffer");
+  }
   Serial.printf("[disp] panel %dx%d, picture %dx%d at (%d,%d), drawn straight into the panel framebuffer\n", (int)M5.Display.width(),
                 (int)M5.Display.height(), kCanvasW, kCanvasH, ox_, oy_);
   return true;

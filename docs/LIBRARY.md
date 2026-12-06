@@ -156,6 +156,26 @@ M5GFX 0.3.1 のソース（`Panel_AMOLED.inl`・`Panel_FrameBufferBase.inl`）�
 - **見込み**: 全体が動く画面（NEON の KAOS）は全面描画＋全面 flush で、push は flush だけの約 14ms（以前 42ms）。静止に近い画面は矩形の flush だけで数 ms。
 - **輝きの 2 度描きをやめた**（NEON）: 太い暗い線＋細い明るい線を 1 本（少し太い）に。三角形は KAOS で 1259→997（−21%）。host の画像の前後: scratchpad の `chaoswatch-glow-before.png` / `chaoswatch-glow-after.png`（KAOS・PADS・SAMPLE・メニュー・録音・トーストを並べた）。
 
+### 6.1f 帯（バンド）で描いて、まとめて PSRAM へ写す（`-DCW_STRIP=1` が既定・`0` で前の方式）
+
+実機の実測（bdd5d3d）: 重い時は render 36〜56ms、うち replay 30〜46ms（1〜3 個の矩形へ 600〜860 呼び出し）。記録（record）は 8〜18ms で、同じ計算を画素を書かずにやっているので、replay の差は「画素を書く先」に出ている、という見立て。
+
+M5GFX 0.3.1 のソースで確認できたこと（出典）:
+- `Panel_FrameBufferBase.inl` の `writeFillRectPreclipped`（行ごとに `memset_multi`）・`drawPixelPreclipped`・`writePixels` は、描画 1 呼び出しごとに PSRAM の `_lines_buffer[y]` へ直接書き、`_range_mod` を広げる。三角形・円・円弧は走査線ごとの小さな塗り（数〜数十画素）に分かれるので、PSRAM への小さな書き込みが呼び出しの数だけ並ぶ。
+- `writeImage`（同ファイル）は、回転 0・透過なし・同じ色深度（`no_convert`）なら **1 行 1 回の `memcpy`** で書く。
+- 内部 RAM のスプライト（`LGFX_Sprite`）に描くと、同じ描画アルゴリズム（`LGFXBase`）が内部 RAM へ書く。
+- **実機の PSRAM の書き込み速度そのものは host では測れない**ので、「PSRAM への細かい書き込みが遅い」は未検証。実機の `[draw] strip:` の数字で確かめる。
+
+直し:
+- `TileGfx` は、全ての再描画を「記録 → 帯ごとに再生」にした（`Gfx::bandPixels/bandOpen/bandClose`）。矩形（全面を含む）を、作業バッファに入る行数の帯に切り、帯ごとに記録した呼び出しのうち帯に触れる物だけを、帯の原点へずらして再生する（`OffsetGfx` / `GfxM5` の原点）。帯は黒で始め、描き終えたら `LGFX_Sprite::pushSprite` → `writeImage` で行ごとの連続コピーでフレームバッファへ写す。矩形ごとに `endWrite` で 1 回だけパネルへ送る（送る範囲は従来どおり）。
+- 作業バッファは内部 RAM（DMA 可を優先、`CW_STRIP_ROWS` 行 × 466 画素 × 2B、既定 24 行 = 22.4KB。取れなければ半分に）。
+- 記録が溢れた時（4096 呼び出し超）は、従来どおり 1 回で全部を直接描く。
+- 画素は変わらない: `ctest tile_cache` が全面描画と画素単位で比べる。帯なし・16 行の帯・半端な帯（3000 画素）の 3 通り × 10 テーマ × 2490 フレームで不一致 0。
+- 実機の切り分け: `-DCW_STRIP=0` で前の方式（フレームバッファへ直接描く）。`[draw] strip: bands N, draw into bands X us, copy to framebuffer Y us | mode M theme T`（1 フレーム平均）と、`[stack]` の `strip=` で確かめる。`X + Y` が前の replay より小さく、`Y`（写し）が数 ms なら効いている。
+- 見た目を変えずに減らした物: NEON の軌跡（stepped）で、次の四角に完全に隠れる四角は描かない（指を止めると同じ所に積み重なる）。`hashframes`（10 テーマ × 3 モーション × 6 モード × 60 フレーム）で前後が全画素一致。
+
+host で測った、描画量（NEON・5 秒平均・1 フレーム、前 = 帯なし／後 = 帯 24 行）は報告を参照。
+
 ### 6.2 [stat] の項目の意味
 
 | 項目 | 意味 |
