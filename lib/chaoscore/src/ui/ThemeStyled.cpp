@@ -66,7 +66,7 @@ const Style kCandy = {
 
 inline Col sm(const Style& S, Col c, float k) { return mix(S.bg, c, k); }
 inline int I(float v) { return (int)lroundf(v); }
-inline float jit(const Frame& f, uint32_t seed, float amp) { return (hashf(seed * 2654435761u + (f.t / 250u) * 40503u) - 0.5f) * 2.f * amp; }
+inline float jit(const Frame& f, uint32_t seed, float amp) { return (hashf(seed * 2654435761u + ((f.calm ? f.t / 500u : f.t / 250u)) * 40503u) - 0.5f) * 2.f * amp; }
 inline Col padCol(const Style& S, int p) { return S.pc[(p + (p >= 8 ? 2 : 0)) % 5]; }
 
 // ------------------------------------------------------------- hand-drawn helpers (PAPER)
@@ -132,7 +132,7 @@ const float HZ = 318.f;
 
 void vaporSun(const Frame& f, const Style& S) {
   Gfx& g = f.g;
-  float r = 66.f + 4.f * f.kick;
+  float r = 66.f + 4.f * (f.calm ? (f.kick > 0.4f ? 1.f : 0.f) : f.kick);  // CALM: the sun jumps on the beat (a changing radius redraws every band)
   for (float y = HZ - r; y < HZ; y += 4.f) {
     float dist = HZ - (y + 2.f);
     if (dist < 46.f && ((int)(dist / 5.6f) & 1)) continue;  // retro stripes
@@ -142,7 +142,7 @@ void vaporSun(const Frame& f, const Style& S) {
 }
 void vaporFloor(const Frame& f, const Style& S) {
   Gfx& g = f.g;
-  float ph = fract(f.sec * 0.4f);
+  float ph = fract(f.secS * 0.4f);
   Col grid = hex(0xB23AA8);
   for (int k = 0; k < 7; ++k) {
     float u = (k + ph) / 7.f;
@@ -162,10 +162,10 @@ void ribbons(const Frame& f, const Style& S, int n, float boost) {
     float sp = 20.f + 9.f * r, k = 0.8f * (1.f + 0.35f * r);
     float h0 = 44.f + 10.f * boost;
     for (int x = 8; x < 466; x += 8) {
-      float yc = base[r] + 36.f * fsin(x * k + f.sec * sp + r * 120.f);
+      float yc = base[r] + 36.f * fsin(x * k + f.secS * sp + r * 120.f);
       float dx = x + 4 - CX, dy = yc - CY;
       if (dx * dx + dy * dy > 228.f * 228.f) continue;
-      float h = h0 * (0.75f + 0.25f * fsin(x * 0.9f + r * 50.f + f.sec * 40.f));
+      float h = h0 * (0.75f + 0.25f * fsin(x * 0.9f + r * 50.f + f.secS * 40.f));
       g.fillRect(x, I(yc - h * 0.5f), 8, I(h * 0.4f), sm(S, cols[r], 0.07f));
       g.fillRect(x, I(yc - h * 0.1f), 8, I(h * 0.35f), sm(S, cols[r], 0.17f));
       g.fillRect(x, I(yc + h * 0.25f), 8, I(h * 0.25f), sm(S, cols[r], 0.34f));
@@ -189,7 +189,7 @@ void background(const Frame& f, const Style& S, int scene, float boost = 0.f) {
     }
     case T_TERM: {
       disc233(g, S.bg);
-      float roll = fract(f.sec * 0.12f) * 520.f - 30.f;
+      float roll = fract(f.secS * 0.12f) * 520.f - 30.f;
       band(g, roll, 26.f, hex(0x03170A));
       for (int y = 10; y < 466; y += 5) {
         float half = sqrtf(fmaxf(0.f, 233.f * 233.f - (y - CY) * (y - CY)));
@@ -222,7 +222,7 @@ void background(const Frame& f, const Style& S, int scene, float boost = 0.f) {
       disc233(g, S.bg);
       static const float bx[4] = {112, 360, 122, 352}, by[4] = {122, 150, 352, 342};
       for (int i = 0; i < 4; ++i) {
-        float dx = 9.f * fsin(f.sec * 22.f + i * 90.f), dy = 7.f * fsin(f.sec * 17.f + i * 60.f);
+        float dx = 9.f * fsin(f.secS * 22.f + i * 90.f), dy = 7.f * fsin(f.secS * 17.f + i * 60.f);
         g.fillCircle(I(bx[i] + dx), I(by[i] + dy), scene == 0 ? 48 : 34, mix(S.bg, S.pc[i], 0.4f));
       }
       break;
@@ -353,17 +353,19 @@ void bottomStatus(const Frame& f, const Style& S, float y) {
   drawBattery(g, CX - 11, y + 56, 22, 10, m.batteryPct, m.charging, S.dim, m.batteryPct < 20 ? S.hot : S.a2, S.bg);
 }
 
-void loopArc(const Frame& f, const Style& S) {
+void loopRing(const Frame& f, const Style& S) {
   const UiModel& m = f.m;
   if (!(m.loopPlay || m.loopRec)) return;
-  arcLine(f.g, CX, CY, 190, -90, -90 + 360 * f.q(clamp01(m.loopPos), 16), m.loopRec ? S.hot : sm(S, S.a1, 0.8f), 3);
+  loopArc(f, 190, m.loopPos, m.loopRec ? S.hot : sm(S, S.a1, 0.8f), 3);
 }
 
 void trails(const Frame& f, const Style& S, Col head) {
   Gfx& g = f.g; const UiModel& m = f.m;
   float px = 0, py = 0;
   bool have = false;
-  for (int i = kTrailLen - 1; i >= 0; --i) {
+  // CALM: every second point of the newest 16 (the tail follows the finger, so it is redrawn on every frame; half the strokes, a shorter tail)
+  const bool thin = f.calm && S.id != T_TERM;
+  for (int i = thin ? 15 : kTrailLen - 1; i >= 0; i -= thin ? 2 : 1) {
     float x, y, life;
     if (!f.trail(i, x, y, life)) { have = false; continue; }
     switch (S.id) {
@@ -409,7 +411,7 @@ void trails(const Frame& f, const Style& S, Col head) {
       disc(g, x, y, 4, S.panel);
       break;
     case T_AURORA:
-      for (int k = 0; k < 2; ++k) { float t = fract(f.sec * 0.9f + k * 0.5f); circ(g, x, y, f.snap(12 + t * 56, 14), sm(S, head, (1 - t) * 0.7f)); }
+      for (int k = 0; k < (f.calm ? 1 : 2); ++k) { float t = fract(f.sec * 0.9f + k * 0.5f); circ(g, x, y, f.snap(12 + t * 56, 14), sm(S, head, (1 - t) * 0.7f)); }
       disc(g, x, y, 24, sm(S, head, 0.12f)); disc(g, x, y, 15, sm(S, head, 0.3f)); disc(g, x, y, 8, head); disc(g, x, y, 3, S.ink);
       break;
     default: {
@@ -488,7 +490,7 @@ void kaos(const Frame& f, const Style& S) {
   }
   header(f, S, 44);
   bottomStatus(f, S, 346);
-  loopArc(f, S);
+  loopRing(f, S);
   trails(f, S, m.fxActive ? S.hot : (S.id == T_AURORA ? S.a1 : (S.id == T_VAPOR ? S.hot : S.a1)));
   fxGlitch(f, S);
 }
@@ -578,10 +580,11 @@ void waveform(const Frame& f, const Style& S, float cy) {
   Gfx& g = f.g; const UiModel& m = f.m;
   const float x0 = 83.f, dx = 3.f;
   int ph = m.playhead >= 0 ? (int)(m.playhead * kWaveOverview) : -1;
+  const float kkw = f.calm ? (f.kick > 0.4f ? 1.f : 0.f) : f.kick;  // CALM: the bars swell on the beat in 2 states
   float px[2] = {0, 0}, py[2] = {0, 0};
   for (int i = 0; i < kWaveOverview; ++i) {
     int v = m.wave[i] < 0 ? -m.wave[i] : m.wave[i];
-    float h = 3 + v / 127.f * 56.f * (0.9f + 0.1f * f.kick);
+    float h = 3 + v / 127.f * 56.f * (0.9f + 0.1f * kkw);
     float x = x0 + i * dx;
     bool now = ph >= 0 && i == ph;
     bool past = ph >= 0 && ((ph - i + kWaveOverview) % kWaveOverview) < 6;

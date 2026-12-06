@@ -775,8 +775,16 @@ void App::update(uint32_t nowMs) {
   // engine meters
   EngineMeters em;
   e_->meters(em);
-  m_.level = em.level;
-  for (int b = 0; b < 8; ++b) m_.spectrum[b] = em.spectrum[b];
+  {  // CALM views show the meters at 7.5 Hz: level / spectrum change on every frame (loud music) and would redraw the whole spectrum ring and figure each time
+    const bool calmView = m_.motion == Motion::SMOOTH && m_.overlay == Overlay::NONE &&
+                          (m_.mode == Mode::KAOS || m_.mode == Mode::SAMPLE || m_.mode == Mode::PADS);
+    const uint32_t slot = nowMs / (2 * kUiCalmMs);  // 7.5 Hz
+    if (!calmView || slot != meterSlot_) {
+      meterSlot_ = calmView ? slot : 0xFFFFFFFFu;
+      m_.level = em.level;
+      for (int b = 0; b < 8; ++b) m_.spectrum[b] = em.spectrum[b];
+    }
+  }
   m_.step = em.step;
   m_.bar = em.bar;
   m_.beatPhase = em.beatPhase;

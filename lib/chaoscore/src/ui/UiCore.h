@@ -22,6 +22,7 @@ namespace cw {
 namespace ui {
 
 typedef uint16_t Col;
+struct Frame;
 constexpr float kPi = 3.14159265f;
 constexpr float kD2R = kPi / 180.f;
 constexpr float CX = (float)layout::kCX, CY = (float)layout::kCY;
@@ -64,6 +65,9 @@ void disc(Gfx& g, float x, float y, float r, Col c);
 void circ(Gfx& g, float x, float y, float r, Col c);
 void arcFill(Gfx& g, float cx, float cy, float r0, float r1, float a0, float a1, Col c);  // a1 >= a0
 void arcLine(Gfx& g, float cx, float cy, float r, float a0, float a1, Col c, float w = 1);
+// Loop progress ring from -90 degrees to -90 + 360 * pos, returns the end angle. CALM frames: pos in 10 degree steps and the arc built from
+// 30 degree pieces, so only the last piece changes while the loop advances (one arc call per frame rebuilt every segment of it).
+float loopArc(const Frame& f, float r, float pos, Col c, float w);
 void dashRing(Gfx& g, float cx, float cy, float r, float dashDeg, float gapDeg, float phase, Col c, float w = 1);
 void dashLine(Gfx& g, float x0, float y0, float x1, float y1, float dash, float gap, float phase, Col c, float w = 1);
 void ngon(Gfx& g, float cx, float cy, float r, int n, float rot, Col c, float w = 1);  // outline
@@ -101,8 +105,10 @@ struct Frame {
   Gfx& g;
   const UiModel& m;
   bool stepped;
+  bool calm;    // KAOS / SAMPLE / PADS in smooth motion: decorative clock + audio values advance in coarse steps (see Frame::Frame)
   uint32_t t;   // animation clock in ms (quantized to 125 ms when STEPPED)
   float sec;    // t in seconds
+  float secS;   // slow decorative clock: 200 ms steps in CALM views (slow background motion moves a fraction of a pixel per frame), else == sec
   int tick;     // t / 125
   float beat;   // beat phase 0..1 (4 coarse steps when STEPPED)
   float kick;   // 1 on the beat, decaying to 0

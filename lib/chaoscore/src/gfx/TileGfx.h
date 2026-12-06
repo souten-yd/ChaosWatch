@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 #include "gfx/Gfx.h"
 
 namespace cw {
@@ -152,6 +153,80 @@ class TileGfx : public Gfx {
       }
     st_.dirtyTiles = n;
   }
+  inline void mixRow(uint32_t hh, int ty, int tx0, int tx1) {
+    uint32_t* row = hash_ + ty * kTilesX;
+    for (int tx = tx0; tx <= tx1; ++tx) row[tx] = (row[tx] ^ hh) * 16777619u;
+  }
+  // Mix a call's hash only into the tiles its pixels can actually reach, not into every tile of its bounding box. A tile that no
+  // pixel of the call can touch keeps the hash it would have without the call, so its hash differs between frames only if its
+  // pixels can. Big outlines and diagonal strokes (a rotating ring, a long thick line = two thin triangles) have huge bounding boxes
+  // but touch few tiles; hashing the box marked hundreds of unchanged tiles dirty (NEON KAOS: 520 of 900 for a few moving rings).
+  // Conservative on purpose: every shape is widened by kPad pixels (the rasterisers of the host and of M5GFX differ by about 1 px).
+  static constexpr int kPad = 2;
+  // x extent (min, max) of the segment p-q inside the horizontal slab ya..yb; false if the segment does not reach it
+  static bool slabX(float px, float py, float qx, float qy, float ya, float yb, float& mn, float& mx) {
+    if ((py < ya && qy < ya) || (py > yb && qy > yb)) return false;
+    float t0 = 0.f, t1 = 1.f, dy = qy - py;
+    if (dy != 0.f) {
+      float ta = (ya - py) / dy, tb = (yb - py) / dy;
+      if (ta > tb) { float t = ta; ta = tb; tb = t; }
+      if (ta > t0) t0 = ta;
+      if (tb < t1) t1 = tb;
+    }
+    float xa = px + (qx - px) * t0, xb = px + (qx - px) * t1;
+    if (xa > xb) { float t = xa; xa = xb; xb = t; }
+    if (xa < mn) mn = xa;
+    if (xb > mx) mx = xb;
+    return true;
+  }
+  void mixShape(uint32_t hh, int type, int a, int b, int x0, int y0, int tx0, int tx1, int ty0, int ty1, int v0, int v1, int v2, int v3, int v4, int v5) {
+    (void)x0; (void)y0;
+    const bool tri = type == P_TRI, line = type == P_LINE;
+    if (tri || line) {
+      float xs[3] = {(float)v0, (float)v2, (float)v4}, ys[3] = {(float)v1, (float)v3, (float)v5};
+      const int n = tri ? 3 : 2;
+      for (int ty = ty0; ty <= ty1; ++ty) {
+        float ya = (float)(ty * kTile - kPad), yb = (float)(ty * kTile + kTile - 1 + kPad), mn = 1e9f, mx = -1e9f;
+        bool any = false;
+        for (int i = 0; i < n; ++i) { int j = (i + 1) % n; if (n == 2 && i == 1) break; any |= slabX(xs[i], ys[i], xs[j], ys[j], ya, yb, mn, mx); }
+        if (!any) continue;
+        int lo = (int)floorf((mn - kPad) / kTile), hi = (int)floorf((mx + kPad) / kTile);
+        if (lo < tx0) lo = tx0;
+        if (hi > tx1) hi = tx1;
+        if (lo <= hi) mixRow(hh, ty, lo, hi);
+      }
+      return;
+    }
+    if (type == P_CIRCLE && a == 1) {  // outline: tiles whose nearest point is within r+pad and farthest point is beyond r-pad
+      const float cx = (float)v0, cy = (float)v1, ro = (float)v2 + kPad, ri = (float)v2 - kPad;
+      const float ro2 = ro * ro, ri2 = ri > 0 ? ri * ri : -1.f;
+      for (int ty = ty0; ty <= ty1; ++ty) {
+        float ny = cy < ty * kTile ? ty * kTile - cy : (cy > ty * kTile + kTile - 1 ? cy - (ty * kTile + kTile - 1) : 0.f);
+        float fy = fmaxf(fabsf(cy - ty * kTile), fabsf(cy - (ty * kTile + kTile - 1)));
+        for (int tx = tx0; tx <= tx1; ++tx) {
+          float nx = cx < tx * kTile ? tx * kTile - cx : (cx > tx * kTile + kTile - 1 ? cx - (tx * kTile + kTile - 1) : 0.f);
+          float fx = fmaxf(fabsf(cx - tx * kTile), fabsf(cx - (tx * kTile + kTile - 1)));
+          if (nx * nx + ny * ny > ro2 || fx * fx + fy * fy < ri2) continue;
+          uint32_t& h = hash_[ty * kTilesX + tx];
+          h = (h ^ hh) * 16777619u;
+        }
+      }
+      return;
+    }
+    const bool outlineRect = (type == P_RECT && a == 1) || (type == P_RRECT && b == 1);
+    if (outlineRect) {  // 1 px border: tiles wholly inside the rectangle (shrunk by the pad) are untouched
+      const int ix0 = v0 + kPad + 1, iy0 = v1 + kPad + 1, ix1 = v0 + v2 - 1 - kPad - 1, iy1 = v1 + v3 - 1 - kPad - 1;
+      for (int ty = ty0; ty <= ty1; ++ty)
+        for (int tx = tx0; tx <= tx1; ++tx) {
+          bool inside = tx * kTile >= ix0 && ty * kTile >= iy0 && tx * kTile + kTile - 1 <= ix1 && ty * kTile + kTile - 1 <= iy1;
+          if (inside) continue;
+          uint32_t& h = hash_[ty * kTilesX + tx];
+          h = (h ^ hh) * 16777619u;
+        }
+      return;
+    }
+    for (int ty = ty0; ty <= ty1; ++ty) mixRow(hh, ty, tx0, tx1);
+  }
   // One drawing call. Returns whether the call must be executed on the target right now (full-draw mode only).
   inline bool rec(int type, int x, int y, int w, int h, uint16_t col, int a, int b, int c, int v0 = 0, int v1 = 0, int v2 = 0, int v3 = 0, int v4 = 0,
                   int v5 = 0, float f0 = 0, float f1 = 0) {
@@ -175,9 +250,10 @@ class TileGfx : public Gfx {
     hh = (hh ^ (uint32_t)b) * 16777619u;
     hh = (hh ^ (uint32_t)c) * 16777619u;
     int tx0 = x0 / kTile, tx1 = x1 / kTile, ty0 = y0 / kTile, ty1 = y1 / kTile;
-    for (int ty = ty0; ty <= ty1; ++ty) {
-      uint32_t* row = hash_ + ty * kTilesX;
-      for (int tx = tx0; tx <= tx1; ++tx) row[tx] = (row[tx] ^ hh) * 16777619u;
+    if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) >= 6) {
+      mixShape(hh, type, a, b, x0, y0, tx0, tx1, ty0, ty1, v0, v1, v2, v3, v4, v5);
+    } else {
+      for (int ty = ty0; ty <= ty1; ++ty) mixRow(hh, ty, tx0, tx1);
     }
     if (mode_ == M_RECORD) {
       if (ncmd_ < cap_) {
