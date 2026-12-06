@@ -43,7 +43,7 @@ jobs:
           pip install "https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.2.0.post1.zip"
           pio --version
 
-      - name: Build (launcher: StopWatch・CoreS3)
+      - name: Build (launcher, StopWatch・CoreS3)
         run: |
           VER="${GITHUB_REF_NAME#v}"
           if [ "${GITHUB_REF_TYPE}" != "tag" ]; then VER="0.0.0-${GITHUB_SHA::7}"; fi
