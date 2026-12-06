@@ -24,13 +24,18 @@ struct Plat : Platform {
 };
 
 int main() {
+  // two configurations: band buffer off (rectangles drawn straight into the target), and bands of 16 lines and of an odd size
+  // (3000 px: partial bands, narrow rectangles get many lines). The pixels must equal a full redraw in every one.
+  static const int kBandCfg[] = {0, 466 * 16, 3000};
   double p1 = 0, p2 = 0, fullUs = 0; long n1 = 0, n2 = 0; double pushedPx = 0, dirtyPx = 0, rectsSum = 0; long nClip = 0;
   long frames = 0, bad = 0, twoPass = 0, skipped = 0, calls = 0, clipFrames = 0, executedSum = 0;
   double dirtySum = 0;
+  for (int cfg = 0; cfg < 3; ++cfg)
   for (int th = 0; th < (int)Theme::COUNT; ++th) {
     Engine e; App app; Plat plat;
     e.init(); app.init(&e, &plat);
     SoftGfx target(466, 466), ref(466, 466);
+    target.setBandPixels(kBandCfg[cfg]);
     TileGfx tile(target, &clockUs);
     static std::vector<char> cmdMem(TileGfx::kCmdBytes * 6000);
     tile.setCommandBuffer(cmdMem.data(), 6000);
@@ -61,7 +66,7 @@ int main() {
           if (bad < 6) {
             int mnx = 999, mny = 999, mxx = -1, mxy = -1; long cnt = 0;
             for (int y = 0; y < 466; ++y) for (int x = 0; x < 466; ++x) if ((x - 232.5f) * (x - 232.5f) + (y - 232.5f) * (y - 232.5f) <= 232.f * 232.f && ref.pixels()[y * 466 + x] != target.pixels()[y * 466 + x]) { ++cnt; mnx = std::min(mnx, x); mny = std::min(mny, y); mxx = std::max(mxx, x); mxy = std::max(mxy, y); }
-            printf("MISMATCH theme %d frame %ld passes %d dirty %d mode %d overlay %d: %ld px in [%d,%d]-[%d,%d]\n", th, frames, st.passes, st.dirtyTiles, (int)m.mode, (int)m.overlay, cnt, mnx, mny, mxx, mxy);
+            printf("MISMATCH cfg %d theme %d frame %ld passes %d dirty %d mode %d overlay %d: %ld px in [%d,%d]-[%d,%d]\n", cfg, th, frames, st.passes, st.dirtyTiles, (int)m.mode, (int)m.overlay, cnt, mnx, mny, mxx, mxy);
           }
         }
       }

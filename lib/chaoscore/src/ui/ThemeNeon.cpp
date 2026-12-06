@@ -176,13 +176,23 @@ void comet(const Frame& f, Col head) {
   Gfx& g = f.g; const UiModel& m = f.m;
   float px = 0, py = 0;
   bool have = false;
+  struct { bool on; int x, y, w, h; Col c; } pend = {false, 0, 0, 0, 0, 0};
   for (int i = kTrailLen - 1; i >= 0; --i) {
     float x, y, life;
-    if (!f.trail(i, x, y, life)) { have = false; continue; }
+    if (!f.trail(i, x, y, life)) {
+      have = false;
+      if (pend.on) { g.fillRect(pend.x, pend.y, pend.w, pend.h, pend.c); pend.on = false; }
+      continue;
+    }
     Col c = mix(dimc(VIO, 0.5f), head, life);
     if (f.stepped) {
       float h = 3 + 6 * life;
-      g.fillRect((int)(x - h), (int)(y - h), (int)(h * 2), (int)(h * 2), dimc(c, 0.35f + 0.65f * life));
+      // A held finger stacks many squares on one spot; a square that the next one (drawn right after it) covers completely
+      // is never seen, so it is not drawn (same pixels, fewer calls).
+      int rx = (int)(x - h), ry = (int)(y - h), rw = (int)(h * 2), rh = (int)(h * 2);
+      if (pend.on && !(rx <= pend.x && ry <= pend.y && rx + rw >= pend.x + pend.w && ry + rh >= pend.y + pend.h))
+        g.fillRect(pend.x, pend.y, pend.w, pend.h, pend.c);
+      pend = {true, rx, ry, rw, rh, dimc(c, 0.35f + 0.65f * life)};
     } else {
       if (have) {
         wline(g, px, py, x, y, 2.5f + 7 * life, mix(dimc(c, 0.4f), c, life));  // one stroke: thick and bright when fresh
@@ -197,6 +207,7 @@ void comet(const Frame& f, Col head) {
     }
     px = x; py = y; have = true;
   }
+  if (pend.on) g.fillRect(pend.x, pend.y, pend.w, pend.h, pend.c);
   if (!m.touchDown && !m.fxActive) return;
   float x = f.tx, y = f.ty;
   if (m.fxActive) {  // chromatic split

@@ -51,6 +51,10 @@ class DisplayHal {
   cw::TileGfx tile_;
 #endif
   void* cmdMem_ = nullptr;
+  void* bandMem_ = nullptr;
+  void* bandMem2_ = nullptr;
+  bool bandOk_ = false;
+  int bandRows_ = 0;
   int ox_ = 0, oy_ = 0;
 };
 

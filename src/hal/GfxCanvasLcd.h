@@ -4,6 +4,12 @@
 // sends the whole canvas. Drawing goes to the canvas through GfxM5 (origin 0); the push is
 //   lcd.startWrite(); lcd.setClipRect(dx + x, y, w, h); canvas.pushSprite(&lcd, dx, 0); lcd.clearClipRect(); lcd.endWrite();
 // (LGFXBase::pushImage clips against the destination's clip rectangle, LGFXBase.cpp pushImage()).
+//
+// Band mode (the normal path, see cw::TileGfx / GfxM5::initBand): the picture is drawn into two small internal-RAM bands and each band
+// is sent to the LCD by DMA straight from internal RAM (bandClose -> pushSprite(lcd)); the PSRAM canvas is not touched. The canvas
+// is only the fallback for a frame that cannot be recorded (command buffer full) or CW_STRIP=0: that frame is drawn into it in full and
+// pushed whole. After such a frame the canvas is complete and the LCD equals it; later band frames update the LCD only, so the next
+// fallback frame simply redraws the canvas in full again (a full draw always overwrites every pixel).
 #pragma once
 #include "GfxM5.h"
 #include <M5Unified.h>
@@ -25,9 +31,22 @@ class GfxCanvasLcd : public GfxM5 {
     cv_.setClipRect(cx_, cy_, cw_, ch_);
   }
   void clearClip() override { cv_.clearClipRect(); }  // the rectangle to push is remembered until endBatch()
-  void beginBatch() override { haveClip_ = false; }
+  void beginBatch() override { haveClip_ = false; bandUsed_ = false; }
+  cw::Gfx* bandOpen(int x, int y, int w, int h) override {
+    cw::Gfx* g = GfxM5::bandOpen(x, y, w, h);
+    if (g && !bandUsed_) { bandUsed_ = true; lcd_.startWrite(); }  // one transaction for all bands of the rectangle
+    return g;
+  }
   void endBatch() override {
     uint32_t t = micros();
+    if (bandUsed_) {  // the bands were sent already: wait for the last DMA, then close the transaction
+      lcd_.waitDMA();
+      lcd_.endWrite();
+      bandUsed_ = false;
+      flushUs_ += micros() - t;
+      ++flushes_;
+      return;
+    }
     if (!haveClip_) { cx_ = cy_ = 0; cw_ = cv_.width(); ch_ = cv_.height(); }
     if (cw_ > 0 && ch_ > 0) {
       lcd_.startWrite();
@@ -46,6 +65,7 @@ class GfxCanvasLcd : public GfxM5 {
   int lx_;
   int cx_ = 0, cy_ = 0, cw_ = 0, ch_ = 0;
   bool haveClip_ = false;
+  bool bandUsed_ = false;
 };
 
 }  // namespace cwhal

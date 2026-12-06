@@ -59,6 +59,14 @@ class Gfx {
   // A group of drawing calls that the device flushes to the panel as one unit (the flush covers what was drawn inside).
   virtual void beginBatch() {}
   virtual void endBatch() {}
+  // Band (strip) rendering, see TileGfx.h. A target that has a small fast work buffer (device: internal RAM) offers it here:
+  //   bandPixels()        capacity in pixels (0 = not supported)
+  //   bandOpen(x,y,w,h)   w*h <= bandPixels(). Returns a Gfx that draws in PICTURE coordinates into a work buffer that covers
+  //                       exactly that rectangle (the buffer starts black; everything outside the rectangle is clipped).
+  //   bandClose()         copies the finished buffer to (x,y) of this target, line by line (inside beginBatch..endBatch).
+  virtual int bandPixels() const { return 0; }
+  virtual Gfx* bandOpen(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; return nullptr; }
+  virtual void bandClose() {}
 
  protected:
   int sec_ = SEC_CONTENT;

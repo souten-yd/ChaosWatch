@@ -745,12 +745,19 @@ static void testRetained() {
   struct Acc { const char* name; double px = 0; long n = 0; long worst = 0; };
   Acc acc[] = {{"KAOS idle (loop running)"}, {"KAOS finger moving"}, {"PADS sequencer + hits"}, {"SAMPLE finger moving"}, {"PIANO playing"},
                {"GUITAR strumming"}, {"GRID scene playing"}, {"HOME"}, {"SETUP"}, {"HELP"}, {"recording"}};
+  // Band configurations (every one must give exactly the pixels of a full redraw): 0 = no band buffer (rectangles drawn straight into
+  // the target), 320 x 24 = the device's two internal-RAM bands (src/hal/DisplayHal.cpp CW_STRIP_ROWS), 3000 = an odd size (partial bands,
+  // narrow rectangles get many lines; a rectangle narrower than 320 px is cut into bands of other heights).
+  static const int kBandCfg[] = {0, kW * 24, 3000};
+  long bandFrames[3] = {0, 0, 0};
+  for (int cfg = 0; cfg < 3; ++cfg)
   for (int th = 0; th < kSkins; ++th) {
     Sim s;
     s.init();
     s.idle(2);
     setTheme(s, th);
     SoftGfx target(kW, kH), ref(kW, kH);
+    target.setBandPixels(kBandCfg[cfg]);
     TileGfx tile(target, nullptr, kW, kH);
     CHECK(tile.tilesX() == 20 && tile.tilesY() == 15 && tile.tiles() == 300);
     tile.setCommandBuffer(cmdMem.data(), kCmds);
@@ -761,8 +768,9 @@ static void testRetained() {
       tile.frame([&] { renderUi(tile, m); });
       ++frames;
       const auto& st = tile.stats();
+      if (st.bands > 0) ++bandFrames[cfg];
       if (st.passes == 2) { ++twoPass; if (st.cmds > maxCmds) maxCmds = st.cmds; }
-      if (diffPx(ref, target)) { ++bad; if (bad < 5) printf("MISMATCH frame %ld passes %d dirty %d screen %d mode %d\n", frames, st.passes, st.dirtyTiles, (int)screenOf(m), (int)m.mode); }
+      if (diffPx(ref, target)) { ++bad; if (bad < 5) printf("MISMATCH band cfg %d frame %ld passes %d dirty %d screen %d mode %d\n", kBandCfg[cfg], frames, st.passes, st.dirtyTiles, (int)screenOf(m), (int)m.mode); }
       if (cur >= 0 && st.passes == 2) { acc[cur].px += st.pushPx; ++acc[cur].n; if ((long)st.pushPx > acc[cur].worst) acc[cur].worst = st.pushPx; }
     };
     auto idle = [&](int n) { for (int i = 0; i < n; ++i) { s.idle(1); check(); } };
@@ -808,6 +816,8 @@ static void testRetained() {
     cur = -1; hold(160, 120, 2); idle(10);
   }
   printf("retained 320x240: %ld frames, %ld mismatching, %ld two-pass, most drawing calls in a frame %d (buffer %d)\n", frames, bad, twoPass, maxCmds, kCmds);
+  printf("  frames drawn through bands: cfg 0 (no band buffer) %ld, cfg 320x24 %ld, cfg 3000 px %ld\n", bandFrames[0], bandFrames[1], bandFrames[2]);
+  CHECK(bandFrames[0] == 0 && bandFrames[1] > frames / 6 && bandFrames[2] > frames / 6);  // the band path was really taken
   printf("  what is sent to the panel per frame (a full screen = 76800 px = about 30 ms of SPI):\n");
   for (const Acc& a : acc) {
     double avg = a.n ? a.px / a.n : 0;

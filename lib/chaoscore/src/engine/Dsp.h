@@ -65,6 +65,10 @@ struct Svf {
     float v2 = ic2 + a2 * ic1 + a3 * v3;
     ic1 = 2.f * v1 - ic1;
     ic2 = 2.f * v2 - ic2;
+    // No denormals: once a struck sound (BOOM / SYNTOM) has decayed, its input is exactly 0 and the state would sink into
+    // subnormal floats and stay there. On some x86 CPUs every operation on those costs ~100x (CI: BOOM 18x, SYNTOM 27x).
+    if (fabsf(ic1) < 1e-20f) ic1 = 0.f;
+    if (fabsf(ic2) < 1e-20f) ic2 = 0.f;
     lp = v2; bp = v1; hp = v0 - k * v1 - v2;
   }
   inline float lp(float x) { float l, b, h; tick(x, l, b, h); return l; }

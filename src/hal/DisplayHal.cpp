@@ -57,10 +57,56 @@ bool DisplayHal::begin() {
   } else {
     Serial.println("[disp] retained mode OFF (build switch CW_RETAINED=0): every frame is drawn in full");
   }
+  // band work buffer (internal RAM, DMA-capable preferred): the renderer draws a rectangle band by band here, then each band is copied
+  // to the PSRAM framebuffer line by line (StopWatch, see GfxM5::initBand) or sent to the LCD by DMA straight from internal RAM
+  // (CoreS3: two bands, one is drawn while the other is on its way). -DCW_STRIP=0 goes back to drawing straight into the framebuffer /
+  // the PSRAM canvas.
+#ifndef CW_STRIP
+#define CW_STRIP 1
+#endif
+#ifndef CW_STRIP_ROWS
+#define CW_STRIP_ROWS 24
+#endif
 #ifdef CW_BOARD_CORES3
-  Serial.printf("[disp] CoreS3 panel %dx%d, native %dx%d picture in a canvas (%s), %d x %d tiles, changed rectangles are sent over SPI\n",
-                (int)M5.Display.width(), (int)M5.Display.height(), cw::s3::kW, cw::s3::kH, inInternal ? "internal RAM" : "PSRAM",
-                tile_.tilesX(), tile_.tilesY());
+  GfxM5& bandGfx = face_;
+  const int bandW = cw::s3::kW;
+  const bool lcdBands = true;
+#else
+  GfxM5& bandGfx = raw_;
+  const int bandW = kCanvasW;
+  const bool lcdBands = false;
+#endif
+  bandOk_ = false;
+  if (CW_STRIP && CW_RETAINED && cmdMem_) {
+    for (int rows = CW_STRIP_ROWS; rows >= 8 && !bandOk_; rows /= 2) {
+      size_t bytes = (size_t)bandW * rows * 2;
+      void* m = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+      if (!m) m = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      if (!m) continue;
+      void* m2 = nullptr;
+      if (lcdBands) {  // second band: drawing the next one overlaps with the DMA of the previous one
+        m2 = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
+        if (!m2) m2 = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+      }
+      if (bandGfx.initBand(M5.Display, m, bandW * rows, m2, lcdBands, lcdBands ? bandW : 466)) {
+        bandOk_ = true; bandMem_ = m; bandMem2_ = m2; bandRows_ = rows;
+      } else {
+        heap_caps_free(m);
+        if (m2) heap_caps_free(m2);
+      }
+    }
+    tile_.setStrips(bandOk_);
+    Serial.printf("[disp] band buffer: %s (%d lines x %d px x %d = %d B internal RAM, %s; int-dma free now %u B)\n",
+                  bandOk_ ? "on" : "FAILED, drawing straight into the framebuffer", bandRows_, bandW, bandMem2_ ? 2 : 1,
+                  bandRows_ * bandW * 2 * (bandMem2_ ? 2 : 1), lcdBands ? "sent to the LCD by DMA from here" : "copied to the framebuffer",
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL));
+  } else {
+    tile_.setStrips(false);
+    Serial.println("[disp] band buffer OFF (build switch CW_STRIP=0 or retained mode off): drawing straight into the framebuffer / canvas");
+  }
+#ifdef CW_BOARD_CORES3
+  Serial.printf("[disp] CoreS3 panel %dx%d, native %dx%d picture, %d x %d tiles, changed rectangles are drawn in internal-RAM bands and sent over SPI (canvas in PSRAM = fallback only)\n",
+                (int)M5.Display.width(), (int)M5.Display.height(), cw::s3::kW, cw::s3::kH, tile_.tilesX(), tile_.tilesY());
 #else
   Serial.printf("[disp] panel %dx%d, picture %dx%d at (%d,%d), drawn straight into the panel framebuffer\n", (int)M5.Display.width(),
                 (int)M5.Display.height(), kCanvasW, kCanvasH, ox_, oy_);
