@@ -32,8 +32,15 @@ struct Rng {
 constexpr int kSinSize = 1024;
 extern float gSin[kSinSize + 1];
 void initTables();
+// x - floor(x) without the libm floorf call: on the ESP32-S3 (no FPU floor / divide) floorf is a software routine of tens of cycles
+// and every oscillator sample used to call it once or more (GRID: ~10 voices x 128 samples x 3 sines per block). The truncation is
+// exact for |x| < 2^31 cycles (phases are wrapped long before that) and gives the same value as x - floorf(x).
+inline float fracf(float x) {
+  float f = x - (float)(int)x;
+  return f < 0.f ? f + 1.f : f;
+}
 inline float sinLookup(float phase01) {  // phase in cycles (any real)
-  phase01 -= floorf(phase01);
+  phase01 = fracf(phase01);
   float f = phase01 * kSinSize;
   int i = (int)f;
   float fr = f - i;

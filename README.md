@@ -26,6 +26,9 @@ desk-calculator, retro handheld LCD, sunset gradients, a green CRT, paper and in
 | **PIANO mode** | 2 octaves of keys (white + black, scale hints, lights up when touched) on the round face. Single touch, so the CHORD button turns a key into a triad / 7th built from the current scale. E.PIANO / GRAND / ORGAN (yellow tap), octave on the bezel, sustain pedal |
 | **GUITAR mode** | 6 Karplus-Strong strings (E A D G B E). Two hands like a real guitar: the LEFT half is the chord band (the 8 chords of the key stacked top to bottom; slide the finger up / down to pick one, it stays selected after you lift), the RIGHT half is the strings (drag across to strum, down / up by direction, speed = loudness; tap a string for a single note; the strip next to the divider = dead mute). 2-point panels play both at once. PM = palm mute, MUTE damps, CAPO, STEEL / NYLON / ELEC |
 | **GRID mode** | Clip launcher: 5 tracks (DRUMS BASS CHORD MELODY SAMPLE) x 4 scenes. A tap starts a clip at the next bar line and stops the others of its row; the column head launches a whole scene. The PARTY scenes are pre-loaded; REC records one bar of XY gesture into an empty cell; AUTO walks the scenes |
+| **STEP mode** | Circular step sequencer: 16 sectors clockwise from 12 o'clock = 16 steps, distance from the centre = pitch (6 scale rows of 27 px, inner = low; a 7-note scale gives root 2nd 3rd 5th 6th octave). Tap places a note, tap again erases it (one note per step; slide the finger to fix the row). A thin hand sweeps with the BPM, one 16th per step. The voice is the current KAOS program (yellow = next sound). Bezel: PLAY/STOP, CLEAR, LEN (16/8), RANDOM. The pattern is saved |
+| **HARP mode** | 12 vertical strings (scale notes, low on the left) cut by the round face. A tap plucks one string, a swipe crosses strings in order (glissando); 2 fingers. Karplus-Strong, bright, long decay. Bezel: OCT+, CHORD (I / IV / V / vi chord harp; yellow = chord harp / full scale), SUS, OCT- |
+| **KALIMBA mode** | 11 tines grow upward from a base line; the lowest and longest is in the middle, higher notes alternate right / left. Tap plays, 2 fingers. Yellow toggles KALIMBA (metallic partials) and MARIMBA. Bezel: OCT+, CHORD (same as PIANO), SUS, OCT- |
 | **Punch-in FX** | Hold the yellow key and drag: FILTER, STUTTER, CRUSH, TAPESTOP, DELAY, REVERSE, PITCH, GATE |
 | **Tilt** | Optional IMU control of filter + vibrato |
 | **Sample sets** | 20 synthesized sample sets (SMP SET in Settings): the 4 s / 16-slice sample behind SAMPLE mode and the MIC kit is built only when you pick it. A recording you made always wins |
@@ -43,9 +46,9 @@ desk-calculator, retro handheld LCD, sunset gradients, a green CRT, paper and in
 | Grid: tap a cell / column head | Queue the clip / launch the scene at the next bar. REC (then an empty cell) records one bar; CLEAR (then a clip) empties it |
 | Yellow tap | Next program / kit (PIANO: timbre, GUITAR: tone, GRID: the instrument used to record clips) |
 | Yellow hold + drag | Punch-in FX |
-| Blue tap | Next mode (KAOS → PADS → SAMPLE → PIANO → GUITAR → GRID; modes can be switched off in Settings) |
+| Blue tap | Next mode (KAOS → PADS → SAMPLE → PIANO → GUITAR → GRID → STEP → HARP → KALIMBA; modes can be switched off in Settings) |
 | Blue hold | Record from the mic until released |
-| Yellow + Blue | Settings: HELP, THEME, MOTION, SCALE, KEY, OCTAVE, BPM, FX, TILT, VOLUME, TAP SND (haptic buzz on touch, it sounds like a beep: OFF by default), PIANO / GUITAR / GRID (on/off: which modes the blue key visits), PIANO SZ (BIG 5+5 keys, the default / HUGE 4+4 / FULL 7+7), SMP SET (sample set), PRESET, DEL SMPL, DEL LOOP, GRID RST, RESET, LAUNCHER (launcher build only). Yellow tap = next row, blue tap = change / run |
+| Yellow + Blue | Settings: HELP, THEME, MOTION, SCALE, KEY, OCTAVE, BPM, FX, TILT, VOLUME, TAP SND (haptic buzz on touch, it sounds like a beep: OFF by default), PIANO / GUITAR / GRID / STEP / HARP / KALIMBA (on/off: which modes the blue key visits), PIANO SZ (BIG 5+5 keys, the default / HUGE 4+4 / FULL 7+7), SMP SET (sample set), PRESET, DEL SMPL, DEL LOOP, GRID RST, RESET, LAUNCHER (launcher build only). Yellow tap = next row, blue tap = change / run |
 
 ## 初期プリセット PARTY とクリアの方法
 

@@ -12,6 +12,7 @@ struct PlayPal {
   bool inkOnTrack;  // true: text on a lit track colour is the bg colour
 };
 void renderPlay(const Frame& f, const PlayPal& p);
+void renderPlayLive(const Frame& f, const PlayPal& p);  // PlayLive.cpp: STEP / HARP / KALIMBA and their effects (called by renderPlay)
 inline bool isPlayMode(Mode m) { return (int)m >= (int)Mode::PIANO; }
 void renderHelp(const Frame& f);       // HelpView.cpp (HELP overlay, all themes)
 void renderSegment(const Frame& f);    // ThemeSegment.cpp

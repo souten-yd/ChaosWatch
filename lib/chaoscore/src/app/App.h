@@ -60,6 +60,9 @@ class App {
   void touchPiano(const TouchEv&); void ringPiano(int); void yellowPiano(); void leavePiano(); void updPiano(const EngineMeters&);
   void touchGuitar(const TouchEv&); void ringGuitar(int); void yellowGuitar(); void leaveGuitar(); void updGuitar(const EngineMeters&);
   void touchGrid(const TouchEv&); void ringGrid(int); void updGrid(const EngineMeters&); void leaveGrid();
+  void touchStep(const TouchEv&); void ringStep(int); void yellowStep(); void leaveFingers(); void updStep(const EngineMeters&);
+  void touchHarp(const TouchEv&); void ringHarp(int); void yellowHarp(); void updHarp(const EngineMeters&);
+  void touchKal(const TouchEv&); void ringKal(int); void yellowKal(); void updKal(const EngineMeters&);
 
  private:
   // mode machinery
@@ -77,6 +80,17 @@ class App {
   void selectChordRow(int row);
   void saveGrid();
   void loadGrid();
+  // STEP / HARP / KALIMBA helpers
+  struct PFinger { bool on = false, live = false, nw = false; int id = 0; float x = 0, y = 0, ox = 0, oy = 0; int placed = -1; };
+  void trackFingers();
+  void stepSend();
+  bool stepToggle(int step, int row);  // true = a note was placed (false: erased / nothing)
+  void stepRandom();
+  void harpRebuild();
+  void harpPluckString(int s, float vel, int delayMs, float y);
+  void kalNotes(uint8_t out[kKalKeys]);
+  void kalPluck(int rank, float vel);
+  void markDirty() { dirty_ = true; dirtyMs_ = nowMs_ ? nowMs_ : 1; }
 
   void keyTap(Key k);
   void keyHoldStart(Key k);
@@ -136,7 +150,7 @@ class App {
   int pianoSz_ = 0;          // PIANO SZ: layout::kPianoBig (default) / kPianoFull / kPianoHuge
   int samplePreset_ = 0;     // synthesized sample set (SMP SET)
   bool recordedSample_ = false;  // a mic recording is loaded (it wins over the synthesized set)
-  uint16_t modeMask_ = 0x3F;  // bit per Mode: which modes the blue key cycles through
+  uint16_t modeMask_ = 0x1FF;  // bit per Mode: which modes the blue key cycles through
   int pianoTimbre_ = 0, pianoOct_ = 1, chordMode_ = 0;
   bool pedal_ = false;
   int pianoSemi_ = -1, pianoNotes_[4] = {}, pianoNoteCount_ = 0;
@@ -152,6 +166,31 @@ class App {
   bool gridSavePending_ = false;
   uint32_t gridSaveMs_ = 0;
   GridView gv_ = {};
+
+  // STEP: the pattern lives here (it is saved with the settings) and is mirrored into the engine
+  uint8_t stepRow_[kNumSteps] = {};  // 0 = rest, 1..8 = row + 1
+  int stepLen_ = 16;
+  bool stepPlay_ = false;
+  uint32_t rnd_ = 0x2545F491u;
+  // HARP
+  int harpOct_ = 1, harpChord_ = 0;  // octave 0..2, chord 0..3 (I IV V VI)
+  bool harpChordMode_ = false, harpSus_ = false;
+  uint8_t harpNote_[kHarpStrings] = {}, harpRole_[kHarpStrings] = {};
+  uint32_t harpHitMs_[kHarpStrings] = {}, harpPluckMs_[kHarpStrings] = {};
+  char harpChordBuf_[16] = {};
+  // KALIMBA
+  int kalOct_ = 1, kalTimbre_ = 0, kalChord_ = 0;  // octave 0..2, 0 KALIMBA / 1 MARIMBA, chord 0 OFF / 1 TRIAD / 2 7TH
+  bool kalSus_ = false;
+  uint32_t kalHitMs_[kKalKeys] = {};
+  // effects only (see UiModel): when / how hard / where things were played
+  uint8_t kalVel_[kKalKeys] = {}, kalPart_[kKalKeys] = {};
+  uint8_t harpVel_[kHarpStrings] = {}, harpHitY_[kHarpStrings] = {};
+  uint32_t stepHitMs_ = 0, stepLapMs_ = 0, stepPlayMs_ = 0, stepEditMs_[kNumSteps] = {}, stepEraseMs_ = 0;
+  uint8_t stepErasePos_ = 0, stepEraseRow_ = 0;
+  int stepSeen_ = -1;
+  PFinger pf_[2];
+  bool dirty_ = false;       // a play-mode setting changed: saved shortly after (debounced)
+  uint32_t dirtyMs_ = 0;
 };
 
 }  // namespace cw

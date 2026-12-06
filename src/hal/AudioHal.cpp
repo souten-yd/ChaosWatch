@@ -101,6 +101,7 @@ void AudioHal::run() {
     if (muteReq_.load()) {
       muteAck_.store(true);  // from here on we never call into M5.Speaker until unmuted
       engine_->render(buf_[idx], cw::kBlock);
+      winBlocks_.fetch_add(1, std::memory_order_relaxed);  // muted blocks still count as made (they run in real time)
       vTaskDelayUntil(&lastWake, blockTicks);
       continue;
     }
@@ -130,6 +131,17 @@ void AudioHal::run() {
     engine_->render(buf_[idx], cw::kBlock);
     uint32_t dt = micros() - t0;
     if (dt > maxRenderUs_.load(std::memory_order_relaxed)) maxRenderUs_.store(dt, std::memory_order_relaxed);
+    // Speed bookkeeping + load shedding: a block that takes more than its own 4 ms makes the music run slower than the clock.
+    winBlocks_.fetch_add(1, std::memory_order_relaxed);
+    winSumUs_.fetch_add(dt, std::memory_order_relaxed);
+    if (dt > cw::LoadGovernor::kBlockUs) winOver_.fetch_add(1, std::memory_order_relaxed);
+    int lvl = gov_.update(dt);  // we are between two render() calls on the audio task: the one place setShed() may be called
+    if (lvl != engine_->shedLevel()) {
+      engine_->setShed(lvl);
+      shed_.store(lvl, std::memory_order_relaxed);
+      Serial.printf("[audio] load shedding level %d (avg render %u us of %u)\n", lvl, (unsigned)gov_.avgUs(),
+                    (unsigned)cw::LoadGovernor::kBlockUs);
+    }
 
     // channel 0, mono, repeat 1, do not cut the current sound -> gapless queueing.
     M5.Speaker.playRaw(buf_[idx], cw::kBlock, cw::kSampleRate, false, 1, 0, false);
