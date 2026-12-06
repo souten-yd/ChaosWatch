@@ -26,7 +26,10 @@ void DevicePlatform::begin(MicRecorder* mic) {
   mic_ = mic;
   prefsOk_ = prefs_.begin(kNvsNamespace, false);
   if (!prefsOk_) Serial.println("[nvs] Preferences.begin FAILED");
-#ifdef CW_BOARD_CORES3
+#if defined(CW_BOARD_CORES3) && defined(CW_LAUNCHER)
+  vibAvailable_ = false;  // the CoreS3 has no vibration motor
+  // with the ControlDeck launcher "back" is launcher::back() (flush(), CW_LAUNCHER): the launcher is the factory app
+#elif defined(CW_BOARD_CORES3)
   vibAvailable_ = false;  // the CoreS3 has no vibration motor: vibrate() does nothing
   // "Back" boots the companion firmware, which lives in ota_0 (app0, 0x10000). The CoreS3 may hold three apps
   // (partitions/cores3_3apps.csv: ota_0 companion, ota_1 another app, ota_2 ChaosWatch), so the next update slot is not
@@ -122,7 +125,7 @@ void DevicePlatform::flush(uint32_t nowMs) {
 #ifdef CW_LAUNCHER
   if (launchReq_) cwlauncher::backToLauncher();  // stops the speaker, then asks the launcher to boot (does not return)
 #endif
-#ifdef CW_BOARD_CORES3
+#if defined(CW_BOARD_CORES3) && !defined(CW_LAUNCHER)
   if (launchReq_ && backPart_) {
     // after the pending NVS writes above: stop the speaker, boot the other OTA slot (the original firmware), restart
     M5.Speaker.stop();
