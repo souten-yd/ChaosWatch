@@ -14,6 +14,9 @@ enum class Mode : uint8_t {
   PIANO = 3,   // 2 octaves of keys (EPIANO / GRAND / ORGAN), optional triad / 7th chord button
   GUITAR = 4,  // 6 Karplus-Strong strings, strum by dragging across them, 8 chord chips
   GRID = 5,    // clip launcher: 5 tracks x 4 scenes
+  STEP = 6,    // circular 16-step sequencer: angle = step, distance from the centre = pitch
+  HARP = 7,    // 12 vertical strings, swipe = glissando
+  KALIMBA = 8, // thumb-piano tines (11 keys, lowest in the middle), KALIMBA / MARIMBA sounds
   COUNT
 };
 
@@ -51,7 +54,7 @@ struct MenuItemView {
   const char* value;  // <= 8 chars, uppercase
 };
 
-constexpr int kMaxMenuItems = 24;
+constexpr int kMaxMenuItems = 28;
 constexpr int kHelpLines = 8;
 constexpr int kNumPads = 16;
 constexpr int kNumSteps = 16;
@@ -60,6 +63,9 @@ constexpr int kTrailLen = 24;      // recent touch points (newest first)
 constexpr int kPianoKeys = 24;     // 2 octaves drawn on the face
 constexpr int kNumChips = 8;       // GUITAR chord chips
 constexpr int kGridRows = 5, kGridCols = 4;
+constexpr int kStepRows = 6;        // STEP: pitch rows (centre = low)
+constexpr int kHarpStrings = 12;    // HARP
+constexpr int kKalKeys = 11;        // KALIMBA tines
 
 struct UiModel {
   // time
@@ -161,6 +167,43 @@ struct UiModel {
   int gridRecPhase = 0;                          // 0 idle, 1 waits for the bar, 2 recording
   bool gridRecArm = false, gridClearArm = false, gridAuto = false;
   float barPos = 0;                              // 0..1 inside the bar
+
+  // ---- STEP ----
+  uint8_t stepRow[kNumSteps] = {};    // 0 = rest, 1..kStepRows = pitch row + 1 (1 = innermost = lowest)
+  int stepLen = 16;                   // 16 or 8 steps in use
+  int stepPos = 0;                    // playing step 0..stepLen-1 (the hand)
+  bool stepPlaying = false;
+
+  // ---- HARP ----
+  uint8_t harpLit[kHarpStrings] = {};   // pluck flash per string, 0 = low
+  uint8_t harpRole[kHarpStrings] = {};  // 0 other scale tone, 1 chord tone, 2 chord root / key root
+  const char* harpChordName = "";       // "SCALE" or the chord ("I", "IV", "V", "VI" ...)
+  bool harpChordMode = false;
+  bool harpSus = false;
+  int harpOct = 1;
+  uint8_t harpNote[kHarpStrings] = {};  // MIDI note of every string (the chord harp lists chord tones only)
+
+  // ---- KALIMBA ----
+  uint8_t kalLit[kKalKeys] = {};        // flash per tine, index = pitch rank (0 = lowest = middle tine)
+  uint8_t kalRole[kKalKeys] = {};       // 0 scale tone, 2 key root
+  uint8_t kalNote[kKalKeys] = {};       // MIDI note of every tine (by rank)
+  int kalOct = 1;
+  bool kalSus = false;
+
+  // ---- effects of STEP / HARP / KALIMBA (drawing only). Times are the nowMs of the event, 0 = never: the picture stays a pure
+  // function of the model, and an effect whose time is long past costs nothing. ----
+  uint32_t stepHitMs = 0;                   // the hand entered stepPos (0 while stopped)
+  uint32_t stepLapMs = 0;                   // the hand last entered step 0 (start of a lap; 0 while stopped)
+  uint32_t stepPlayMs = 0;                  // playback started
+  uint32_t stepEditMs[kNumSteps] = {};      // a note was put on / moved inside the step
+  uint32_t stepEraseMs = 0;                 // a note was erased ...
+  uint8_t stepErasePos = 0, stepEraseRow = 0;  // ... from this step / row
+  uint32_t harpHitMs[kHarpStrings] = {};    // pluck
+  uint8_t harpVel[kHarpStrings] = {};       // how hard (0..255; a fast glissando plucks harder)
+  uint8_t harpHitY[kHarpStrings] = {};      // where on the string (y / 2 px)
+  uint32_t kalHitMs[kKalKeys] = {};         // the tine sounded (touched, or a tone of the chord played with it)
+  uint8_t kalVel[kKalKeys] = {};            // how hard (0..255)
+  uint8_t kalPart[kKalKeys] = {};           // 0 = the touched tine, 1 = sounded as a chord tone of another tine
 
   // overlays
   Overlay overlay = Overlay::NONE;

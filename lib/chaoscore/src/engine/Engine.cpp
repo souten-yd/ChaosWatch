@@ -266,7 +266,8 @@ struct SynthVoice {
       if (gate) env += (1.f - env) * cAtk; else env -= env * cRel;
       fenv -= fenv * cFdec;
       pe -= pe * cPe;
-      if (fenv < 1e-5f) fenv = 0.f;  // no denormals: powers of fenv (e^4 in MARIMBA / GAMELAN) would otherwise crawl
+      if (fenv < 1e-5f) fenv = 0.f;
+      if (pe < 1e-5f) pe = 0.f;      // same for the pitch envelope of BOOM / SYNTOM (pe * pe): CI 4.7x / 6.8x before  // no denormals: powers of fenv (e^4 in MARIMBA / GAMELAN) would otherwise crawl
       if (pe < 1e-5f) pe = 0.f;
       float s = 0;
       switch (osc) {
@@ -873,7 +874,8 @@ enum CmdType : uint8_t {
   C_MODE, C_PROG, C_TOUCH, C_PAD, C_SCALE, C_BPM, C_ARP, C_HOLD, C_FX, C_FXTYPE, C_TILT, C_TILTON,
   C_SEQPLAY, C_SEQREC, C_SEQCLEAR, C_LOOP, C_SAMPLE, C_VOL, C_SEED, C_SPACE,
   C_KEYON, C_KEYOFF, C_KEYSTOP, C_KEYSUS, C_GPLUCK, C_GDAMP, C_GTONE,
-  C_GTOGGLE, C_GSCENE, C_GSTOP, C_GREC, C_GRECCANCEL, C_GCLEAR, C_GRESET, C_GAUTO, C_GLOAD
+  C_GTOGGLE, C_GSCENE, C_GSTOP, C_GREC, C_GRECCANCEL, C_GCLEAR, C_GRESET, C_GAUTO, C_GLOAD,
+  C_STEPSET, C_STEPPLAY, C_STEPLEN, C_STEPNOTE, C_HPLUCK, C_HDAMP
 };
 struct Cmd {
   uint8_t type;
@@ -932,6 +934,18 @@ struct Engine::Impl {
   float* strBuf = nullptr;
   int gtrTone = 0;
   Svf gtrBody, gtrCab;
+
+  // ---- HARP: 12 Karplus-Strong strings (same loop as the guitar, brighter pluck, long decay) ----
+  GtrString harp[kNumHarpStrings];
+  float* harpBuf = nullptr;
+
+  // ---- STEP: circular 16-step melodic sequencer on the shared clock. The voice is a copy of the KAOS program that is selected
+  // now (DRUMKAOS plays the pads of the current kit instead). stepPat: 0 = rest, 1..6 = row + 1 (a scale step, see stepToNote).
+  uint8_t stepPat[16] = {};
+  int stepLen = 16;
+  bool stepOn = false;
+  SynthVoice sstep;
+  int sstepOff = 0;
 
   // ---- GRID ----
   Clip clips[kGridTracks][kGridScenes];
@@ -1007,6 +1021,10 @@ struct Engine::Impl {
     for (int i = 0; i < kNumStrings; ++i) { strs[i].buf = strBuf + i * kStringBuf; strs[i].rng.s ^= 0x1234567u * (i + 1); }
     gtrBody.set(210.f, 2.5f, kSR);
     setGtrTone(0);
+    harpBuf = (float*)allocFast(kNumHarpStrings * kStringBuf * sizeof(float));
+    for (int i = 0; i < kNumHarpStrings; ++i) { harp[i].buf = harpBuf + i * kStringBuf; harp[i].rng.s ^= 0x7654321u * (i + 3); }
+    sstep.init();
+    stepSync();
     buildPartyGrid();
     // the FX history is written EVERY sample: keep it in internal RAM (a PSRAM write can stall for ms while the display push owns the bus)
 #ifndef CW_HIST_INTERNAL
@@ -1145,6 +1163,32 @@ struct Engine::Impl {
     pf.down = pf.latched = false; pf.gateTicks = 0;
     pf.v.refNote = 48.f + key + 6.f * octaves;
   }
+  // STEP voice follows the KAOS program and the scale
+  void stepSync() {
+    sstep.setProgram(false, synthProg);
+    sstep.refNote = 48.f + key + 6.f * octaves;
+  }
+  bool stepIsDrums() const { return kSynthProgs[synthProg].osc == O_DRUMS; }
+  float stepToNote(int row) const {
+    const Scale& s = kScales[scale];
+    int r = row < 0 ? 0 : (row > 5 ? 5 : row);
+    // 6 rows. A 7-note scale: root 2nd 3rd 5th 6th octave (the 4th and the 7th, the two tense degrees, are left out, so any
+    // touch sounds consonant and the circle ends on the octave). A pentatonic / smaller scale: its notes, root up to the octave.
+    static const uint8_t deg7[6] = {0, 1, 2, 4, 5, 7}, degS[6] = {0, 1, 2, 3, 4, 5};
+    int d = (s.n >= 7 ? deg7 : degS)[r];
+    return clampf(48.f + key + 12.f * kSynthProgs[synthProg].octave + 12.f * (d / s.n) + s.iv[d % s.n], 12.f, 108.f);
+  }
+  void stepFire(int row, float vel) {
+    if (stepIsDrums()) {  // DRUMKAOS: the 6 rows are 6 pads of the kit: kick, snare, clap, closed hat, open hat, cowbell
+      static const uint8_t pads[6] = {0, 2, 3, 4, 5, 10};
+      triggerPad(pads[row < 0 ? 0 : (row > 5 ? 5 : row)], vel);
+      return;
+    }
+    sstep.noteOff();
+    sstep.y = 0.55f;
+    sstep.noteOn(stepToNote(row), true, ctx);
+    sstepOff = kTicksPerStep * 5 / 6;
+  }
   void applyLiveProgram() {
     int p = mode == 0 ? synthProg : (mode == 2 ? sampleProg : synthProg);
     configurePerformer(live, mode == 1 ? 0 : mode, p);
@@ -1178,12 +1222,12 @@ struct Engine::Impl {
     for (auto& k : keys) if (k.age < best->age) best = &k;
     return best;
   }
-  KeyVoice* keyStart(int note, float vel, int timbre, uint8_t src) {
+  KeyVoice* keyStart(int note, float vel, int timbre, uint8_t src, bool longRing = false) {
     if (note < 0 || note > 127) return nullptr;
     KeyVoice* v = nullptr;
     if (src == 0) for (auto& k : keys) if (k.active && k.src == 0 && k.note == note) { v = &k; break; }
     if (!v) v = allocKey();
-    v->on(note, vel, timbre, ++keySeq, kSR);
+    v->on(note, vel, timbre, ++keySeq, kSR, longRing ? 2.6f : 1.f);
     v->src = src;
     if (shed >= 1 && (timbre == KT_STAB || timbre == KT_BELL)) v->offEnv = 0.01f;  // -40 dB: GRID tails end sooner when the CPU is short
     // CPU guard: every sounding voice costs a few table reads per sample. When more than kSoftVoices are active, the voices that are
@@ -1222,6 +1266,13 @@ struct Engine::Impl {
     g.pMidi = midi; g.pVel = vel; g.pFlags = (uint8_t)flags; g.pTone = (uint8_t)gtrTone;
     g.wait = delayMs <= 0 ? 0 : delayMs * kSampleRate / 1000;
     g.pending = true;
+  }
+  void harpPluck(int s, int midi, float vel, int delayMs, bool sus) {
+    if (s < 0 || s >= kNumHarpStrings) return;
+    GtrString& h = harp[s];
+    h.pMidi = midi; h.pVel = vel; h.pFlags = sus ? 1 : 0;
+    h.wait = delayMs <= 0 ? 0 : delayMs * kSampleRate / 1000;
+    h.pending = true;
   }
   void gtrDampAll() {
     for (auto& g : strs) { g.pending = false; if (g.active) g.damp(); }
@@ -1628,6 +1679,12 @@ struct Engine::Impl {
     }
     perfTick(live, tick, step);
     gridTick();
+    // STEP sequencer
+    if (sstepOff > 0 && --sstepOff == 0) sstep.noteOff();
+    if (stepOn && tick == 0) {
+      int r = stepPat[step % stepLen];
+      if (r > 0) stepFire(r - 1, (step & 3) == 0 ? 1.f : 0.82f);
+    }
 
     // advance
     if (++tick >= kTicksPerStep) {
@@ -1644,7 +1701,8 @@ struct Engine::Impl {
     while (t != h) {
       const Cmd& c = q[t];
       if (partyWait) {
-        bool wake = (c.type == C_TOUCH && c.a != 0) || c.type == C_PAD || c.type == C_KEYON || c.type == C_GPLUCK ||
+        bool wake = (c.type == C_TOUCH && c.a != 0) || c.type == C_PAD || c.type == C_KEYON || c.type == C_GPLUCK || c.type == C_HPLUCK ||
+                    c.type == C_STEPNOTE || (c.type == C_STEPPLAY && c.a != 0) ||
                     c.type == C_GTOGGLE || c.type == C_GSCENE || c.type == C_GREC || (c.type == C_LOOP && c.a <= 1);
         if (wake) { partyWait = false; loopPlay = true; if (c.type == C_LOOP && c.a == 1) { t = (t + 1) & (kQ - 1); continue; } }
         else if (c.type == C_LOOP) partyWait = false;  // CLEAR: nothing left to wait for
@@ -1654,6 +1712,7 @@ struct Engine::Impl {
         case C_PROG:
           if (c.a == 0) synthProg = c.b; else if (c.a == 1) kit = c.b; else sampleProg = c.b;
           if (c.a == mode || (c.a == 0 && mode == 1)) applyLiveProgram();
+          if (c.a == 0) stepSync();
           break;
         case C_TOUCH: live.down = c.a != 0; live.x = c.x; live.y = c.y; break;
         case C_PAD: {
@@ -1668,6 +1727,7 @@ struct Engine::Impl {
         }
         case C_SCALE: scale = c.a; key = c.b; octaves = c.c; applyLiveProgram();
           for (auto& l : layers) l.perf.v.refNote = 48.f + key + 6.f * octaves;
+          stepSync();
           break;
         case C_BPM: bpm = clampf(c.x, 40, 240); updateTempo(); break;
         case C_ARP: live.arp = c.a != 0; if (!live.arp) live.gateTicks = 0; break;
@@ -1713,7 +1773,7 @@ struct Engine::Impl {
         case C_VOL: vol = clampf(c.x, 0, 1.f); break;
         case C_SEED: seedParty(); break;
         case C_SPACE: space = clampf(c.x, 0, 1); break;
-        case C_KEYON: keyStart(c.a, c.x, c.b, 0); break;
+        case C_KEYON: keyStart(c.a, c.x, c.b, 0, c.c != 0); break;
         case C_KEYOFF: keyRelease(c.a); break;
         case C_KEYSTOP: keysOff(); break;
         case C_KEYSUS: setPedal(c.a != 0); break;
@@ -1736,6 +1796,15 @@ struct Engine::Impl {
         case C_GRESET: gridResetAll(); break;
         case C_GAUTO: gAuto = c.a != 0; gAutoBars = 0; break;
         case C_GLOAD: gridLoadFrom(stage, stageLen); break;
+        case C_STEPSET: if (c.a >= 0 && c.a < 16) stepPat[c.a] = (uint8_t)(c.b < 0 ? 0 : (c.b > 6 ? 6 : c.b)); break;
+        case C_STEPPLAY:
+          stepOn = c.a != 0;
+          if (!stepOn) { sstep.noteOff(); sstepOff = 0; }
+          break;
+        case C_STEPLEN: stepLen = c.a == 8 ? 8 : 16; break;
+        case C_STEPNOTE: stepFire(c.a, c.x); break;
+        case C_HPLUCK: harpPluck(c.a, c.b, c.x, c.c & 0xFFFF, (c.c >> 16) & 1); break;
+        case C_HDAMP: for (auto& h : harp) { h.pending = false; if (h.active) h.damp(); } break;
       }
       t = (t + 1) & (kQ - 1);
     }
@@ -1872,6 +1941,7 @@ struct Engine::Impl {
     for (auto& k : keys) if (k.active) { k.control(kSR, n); k.render(synthBus, sendBus, n, kSR); }
     // GRID bass + recorded gesture clips
     if (!gbass.silent()) { gbass.control(ctx, n); gbass.render(synthBus, n, ctx, sendBus); }
+    if (!sstep.silent()) { sstep.control(ctx, n); sstep.render(synthBus, n, ctx, sendBus); }
     for (int i = 0; i < kGestureSlots; ++i)
       if (slotUsed[i] && !gslots[i].perf.v.silent()) {
         gslots[i].perf.v.control(ctx, n);
@@ -1901,6 +1971,23 @@ struct Engine::Impl {
           synthBus[i] += o;
           sendBus[i] += o * 0.12f;
         }
+      }
+    }
+    // HARP strings
+    {
+      bool any = false;
+      for (auto& h : harp) {
+        if (h.pending) {
+          h.wait -= n;
+          if (h.wait <= 0) { h.pending = false; h.exciteHarp(h.pMidi, h.pVel, (h.pFlags & 1) ? kHarpT60Sus : kHarpT60, kSR); }
+        }
+        any |= h.active;
+      }
+      if (any) {
+        float hb[kChunk];
+        for (int i = 0; i < n; ++i) hb[i] = 0;
+        for (auto& h : harp) h.render(hb, n);
+        for (int i = 0; i < n; ++i) { float o = hb[i] * 0.9f; synthBus[i] += o; sendBus[i] += o * 0.2f; }
       }
     }
     for (auto& d : drums) {
@@ -2064,7 +2151,15 @@ const int16_t* Engine::defaultSample(int& samples, int& sampleRate) const {
   samples = impl_->defLen; sampleRate = kDefaultSampleRate;
   return impl_->defSample;
 }
-void Engine::keyOn(int note, float v, int timbre) { PUSH(C_KEYON, note, timbre < 0 || timbre >= KT_COUNT ? 0 : timbre, 0, clampf(v, 0, 1), 0, nullptr); }
+void Engine::keyOn(int note, float v, int timbre, bool longRing) { PUSH(C_KEYON, note, timbre < 0 || timbre >= KT_COUNT ? 0 : timbre, longRing ? 1 : 0, clampf(v, 0, 1), 0, nullptr); }
+void Engine::harpPluck(int s, int midi, float v, int delayMs, bool sus) {
+  PUSH(C_HPLUCK, s, midi, (delayMs < 0 ? 0 : (delayMs > 2000 ? 2000 : delayMs)) | ((sus ? 1 : 0) << 16), clampf(v, 0, 1), 0, nullptr);
+}
+void Engine::harpDamp() { PUSH(C_HDAMP, 0, 0, 0, 0, 0, nullptr); }
+void Engine::stepSet(int idx, int row1) { PUSH(C_STEPSET, idx, row1, 0, 0, 0, nullptr); }
+void Engine::stepPlay(bool on) { PUSH(C_STEPPLAY, on ? 1 : 0, 0, 0, 0, 0, nullptr); }
+void Engine::stepLen(int len) { PUSH(C_STEPLEN, len, 0, 0, 0, 0, nullptr); }
+void Engine::stepNote(int row, float v) { PUSH(C_STEPNOTE, row, 0, 0, clampf(v, 0, 1), 0, nullptr); }
 void Engine::keyOff(int note) { PUSH(C_KEYOFF, note, 0, 0, 0, 0, nullptr); }
 void Engine::keysAllOff() { PUSH(C_KEYSTOP, 0, 0, 0, 0, 0, nullptr); }
 void Engine::keysSustain(bool on) { PUSH(C_KEYSUS, on ? 1 : 0, 0, 0, 0, 0, nullptr); }
@@ -2101,7 +2196,7 @@ void Engine::gridView(GridView& v) const {
 void Engine::memoryReport(int out[3]) {
   Impl* I = nullptr;
   out[0] = (int)sizeof(Impl);
-  out[1] = (int)(sizeof(I->keys) + sizeof(I->strs)) + kNumStrings * kStringBuf * (int)sizeof(float);
+  out[1] = (int)(sizeof(I->keys) + sizeof(I->strs) + sizeof(I->harp)) + (kNumStrings + kNumHarpStrings) * kStringBuf * (int)sizeof(float);
   out[2] = (int)(sizeof(I->clips) + sizeof(I->gslots) + sizeof(I->stage) + sizeof(I->gbass));
 }
 uint16_t Engine::scaleMask(int scale) {
