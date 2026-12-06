@@ -18,7 +18,8 @@ constexpr uint32_t kTrailLifeMs = 650;
 constexpr float kMaxRecSeconds = 6.f;
 constexpr uint32_t kSettingsMagicV1 = 0xC0DE0102;  // before presets existed
 constexpr uint32_t kSettingsMagicV2 = 0xC0DE0103;  // presets
-constexpr uint32_t kSettingsMagic = 0xC0DE0104;    // + play modes
+constexpr uint32_t kSettingsMagicV3 = 0xC0DE0104;  // + play modes
+constexpr uint32_t kSettingsMagic = 0xC0DE0105;    // + piano size, sample preset
 constexpr uint32_t kConfirmMs = 3000;
 enum Preset { PRESET_PARTY = 0, PRESET_EMPTY = 1 };
 const char* const kPresetNames[] = {"PARTY", "EMPTY"};
@@ -33,20 +34,23 @@ constexpr int kPartyKit = 1;     // HOUSE
 const char* const kPianoNames[] = {"E.PIANO", "GRAND", "ORGAN"};
 const char* const kChordModeNames[] = {"OFF", "TRIAD", "7TH"};
 const char* const kToneNames[] = {"STEEL", "NYLON", "ELEC"};
+const char* const kPianoSzNames[] = {"BIG", "FULL", "HUGE"};
 const char* const kSpeedNames[] = {"SLOW", "MID", "FAST"};
 constexpr int kStrumMs[3] = {20, 10, 4};
 constexpr int kChordCount[3] = {1, 3, 4};
-const char* const kThemeNames[] = {"SEGMENT", "CALC", "GAMEWTCH", "NEON", "BLUEPRNT"};
+const char* const kThemeNames[] = {"SEGMENT", "CALC", "GAMEWTCH", "NEON", "BLUEPRNT", "VAPOR", "TERMINAL", "PAPER", "AURORA", "CANDY"};
 const char* const kMotionNames[] = {"SMOOTH", "STEPPED"};
 
 enum MenuItem {
-  MI_THEME, MI_MOTION, MI_SCALE, MI_KEY, MI_OCT, MI_BPM, MI_FX, MI_TILT, MI_VOL,
+  MI_HELP, MI_THEME, MI_MOTION, MI_SCALE, MI_KEY, MI_OCT, MI_BPM, MI_FX, MI_TILT, MI_VOL,
   MI_TAPSND,                     // haptic buzz on touch (audible as a beep) - OFF by default
   MI_PIANO, MI_GUITAR, MI_GRID,  // which of the play modes the blue key cycles through
+  MI_PIANOSZ,                    // piano keys: BIG (default) / FULL
+  MI_SMPSET,                     // synthesized sample set
   MI_PRESET, MI_DELSMPL, MI_DELLOOP, MI_GRIDRST, MI_RESET, MI_LAUNCH, MI_COUNT
 };
-const char* const kMenuLabels[MI_COUNT] = {"THEME", "MOTION", "SCALE", "KEY", "OCTAVE", "BPM", "FX", "TILT", "VOLUME",
-                                           "TAP SND", "PIANO", "GUITAR", "GRID",
+const char* const kMenuLabels[MI_COUNT] = {"HELP", "THEME", "MOTION", "SCALE", "KEY", "OCTAVE", "BPM", "FX", "TILT", "VOLUME",
+                                           "TAP SND", "PIANO", "GUITAR", "GRID", "PIANO SZ", "SMP SET",
                                            "PRESET", "DEL SMPL", "DEL LOOP", "GRID RST", "RESET", "LAUNCHER"};
 
 // Saved blob (NVS "chaoswatch"/"cfg"). V1 is the original layout; V2 only appends fields,
@@ -68,12 +72,34 @@ struct Settings {
 };
 // V3 = V2 + the play modes (append-only: the V2 prefix is read through `v2`).
 struct Settings3 {
-  Settings v2;  // magic = kSettingsMagic
+  Settings v2;  // magic = kSettingsMagicV3 (V3 blobs) or kSettingsMagic (inside a V4 blob)
   uint16_t modeMask;
   uint8_t pianoTimbre, pianoOct, chordMode, gtrTone, gtrCapo, gtrSpeed, gridAuto;
   uint8_t tapSound;  // 1 = haptic buzz on touches (was reserved, 0 in older V3 blobs = off)
   uint8_t rsv[2];
 };
+// V4 = V3 + piano size + sample preset (append-only; magic = kSettingsMagic, the V3 part keeps kSettingsMagicV3's layout).
+struct Settings4 {
+  Settings3 v3;
+  uint8_t pianoFull;     // piano key size: 0 = BIG (default), 1 = FULL, 2 = HUGE  (layout::kPiano*)
+  uint8_t samplePreset;  // synthesized sample set 0..kNumSamplePresets-1
+  uint8_t rsv[2];
+};
+
+
+// ---- HELP pages (one per mode + the settings menu). 22 characters per line at most: the round face
+// is read at scale 2.4 (see ui/HelpView.cpp). Edge order is 12 / 3 / 6 / 9 o'clock.
+struct HelpPage { const char* title; const char* line[kHelpLines]; int n; };
+const HelpPage kHelp[] = {
+  {"KAOS", {"TOUCH  X NOTE Y TONE", "EDGE LOOP ARP HOLD CLR", "YEL TAP  NEXT SOUND", "YEL HOLD+DRAG  FX", "BLU TAP  NEXT MODE", "BLU HOLD  REC SAMPLE", "YEL+BLU  SETTINGS"}, 7},
+  {"PADS", {"TOUCH  PLAY 16 PADS", "EDGE PLAY REC CLR FILL", "YEL TAP  NEXT KIT", "YEL HOLD+DRAG  FX", "BLU TAP  NEXT MODE", "BLU HOLD  REC SAMPLE", "YEL+BLU  SETTINGS"}, 7},
+  {"SAMPLE", {"TOUCH  X PITCH Y GRAIN", "EDGE LOOP ARP HOLD CLR", "YEL TAP  NEXT PLAYER", "YEL HOLD+DRAG  FX", "BLU TAP  NEXT MODE", "BLU HOLD  REC SAMPLE", "YEL+BLU  SETTINGS"}, 7},
+  {"PIANO", {"TOUCH  PLAY KEYS", "EDGE OCT+ CHD SUS OCT-", "YEL TAP  NEXT TIMBRE", "YEL HOLD+DRAG  FX", "BLU TAP  NEXT MODE", "BLU HOLD  REC SAMPLE", "YEL+BLU  SETTINGS"}, 7},
+  {"GUITAR", {"TOUCH  L CHORD R STRUM", "EDGE MUTE PM CAPO SPD", "YEL TAP  NEXT TONE", "YEL HOLD+DRAG  FX", "BLU TAP  NEXT MODE", "BLU HOLD  REC SAMPLE", "YEL+BLU  SETTINGS"}, 7},
+  {"GRID", {"TOUCH  LAUNCH CLIPS", "EDGE REC STOP CLR AUTO", "YEL TAP  NEXT SOUND", "YEL HOLD+DRAG  FX", "BLU TAP  NEXT MODE", "BLU HOLD  REC SAMPLE", "YEL+BLU  SETTINGS"}, 7},
+  {"SETTINGS", {"YEL TAP  NEXT ROW", "BLU TAP  CHANGE / RUN", "TWICE  SURE? ASKS AGAIN", "TOUCH ROW  SELECT + RUN", "TOUCH OUTSIDE  CLOSE", "YEL+BLU  CLOSE", "HELP  YEL NEXT BLU BACK"}, 7},
+};
+constexpr int kNumHelpPages = sizeof(kHelp) / sizeof(kHelp[0]);
 
 // Touch trail timestamps are kept outside UiModel (the UI only sees ages).
 uint32_t gTrailMs[kTrailLen];
@@ -95,6 +121,7 @@ void App::init(Engine* engine, Platform* platform) {
   seedLoop_ = true;
   if (loadSettings()) gArp = preset_ == PRESET_PARTY;  // arp state is part of the preset, not saved
   pushToEngine(preset_ == PRESET_PARTY && seedLoop_);
+  e_->setSamplePreset(samplePreset_);  // only the chosen set is synthesized (slot 0 is built at engine init)
   useDefaultSample();
   loadGrid();
   rebuildChords();
@@ -209,6 +236,11 @@ void App::onKey(Key k, bool down) {
 
 void App::keyTap(Key k) {
   if (recording_) return;
+  if (m_.overlay == Overlay::HELP) {  // A = next page, B = previous page, power = back to the menu
+    if (k == Key::PWR) openMenu(true);
+    else setHelpPage(m_.helpPage + (k == Key::A ? 1 : -1));
+    return;
+  }
   if (k == Key::PWR) { openMenu(m_.overlay != Overlay::MENU); return; }
   if (m_.overlay == Overlay::MENU) {
     if (k == Key::A) m_.menuSel = (m_.menuSel + 1) % m_.menuCount;
@@ -260,9 +292,10 @@ void App::nextMode() {
 }
 
 void App::keyHoldStart(Key k) {
-  if (m_.overlay == Overlay::MENU || recording_) return;
+  if (m_.overlay == Overlay::MENU || m_.overlay == Overlay::HELP || recording_) return;
   if (k == Key::A) {
     fxHeld_ = true;
+    pianoStop();  // the FX layer takes the touches from now on: let go of any PIANO note first
     e_->touch(false, m_.tx, 1.f - m_.ty);
     toast(Engine::fxName(gFxType));
     buzz(12, 120);
@@ -276,6 +309,7 @@ void App::keyHoldStart(Key k) {
     // The HAL records into the buffer the engine may currently be playing:
     // switch the engine back to the built-in sample first.
     e_->setSample(nullptr, 0, 0);
+    recordedSample_ = false;
     m_.hasSample = false;
     buzz(40, 255);
     gRecStartMs = nowMs_;
@@ -315,6 +349,14 @@ void App::onTouches(const TouchPt* pts, int n) {
   if (down) { m_.tx = tx; m_.ty = ty; }
 
   if (m_.overlay == Overlay::RECORDING) return;
+  if (m_.overlay == Overlay::HELP) {  // upper half = previous page, lower half = next, bezel = back
+    if (edgeDown) {
+      float dx = px - layout::kCX, dy = py - layout::kCY;
+      if (dx * dx + dy * dy >= (float)layout::kRingInner * layout::kRingInner) openMenu(true);
+      else setHelpPage(m_.helpPage + (py < layout::kCY ? -1 : 1));
+    }
+    return;
+  }
   if (m_.overlay == Overlay::MENU) {
     if (edgeDown) {
       int it = layout::menuItemAt(px, py, m_);
@@ -342,6 +384,8 @@ void App::onTouches(const TouchPt* pts, int n) {
 
   if (edgeDown) {
     touchStartRing_ = layout::ringButtonAt(px, py);
+    // PIANO: a key wins over the bezel buttons up to layout::kPianoReach (keys reach to the edge of the face)
+    if (touchStartRing_ >= 0 && m_.mode == Mode::PIANO && layout::pianoKeyAt(px, py, pianoSz_) >= 0) touchStartRing_ = -1;
     if (touchStartRing_ >= 0) { ringPress(touchStartRing_); buzz(10, 140); return; }
   }
   if (touchStartRing_ >= 0) {
@@ -386,8 +430,9 @@ void App::onRecProgress(float level, float progress) {
 void App::onSampleRecorded(const int16_t* data, int samples, int sampleRate) {
   recording_ = false;
   m_.overlay = Overlay::NONE;
-  if (!data || samples < sampleRate / 20) { useDefaultSample(); toast("TOO SHORT"); return; }
+  if (!data || samples < sampleRate / 20) { recordedSample_ = false; useDefaultSample(); toast("TOO SHORT"); return; }
   e_->setSample(data, samples, sampleRate);
+  recordedSample_ = true;
   m_.hasSample = true;
   m_.sampleSeconds = samples / (float)sampleRate;
   setWave(data, samples);
@@ -438,6 +483,7 @@ void App::ringXY(int idx) {
 // ---------------------------------------------------------------- menu
 void App::openMenu(bool open) {
   if (open) {
+    pianoStop();
     e_->touch(false, m_.tx, 1.f - m_.ty);
     e_->fx(false, 0, 0);
     fxHeld_ = false;
@@ -445,7 +491,7 @@ void App::openMenu(bool open) {
     m_.overlay = Overlay::MENU;
     armedItem_ = -1;
     rebuildMenu();
-  } else if (m_.overlay == Overlay::MENU) {
+  } else if (m_.overlay == Overlay::MENU || m_.overlay == Overlay::HELP) {
     m_.overlay = Overlay::NONE;
     armedItem_ = -1;
     saveSettings();
@@ -457,6 +503,7 @@ void App::menuTap(int row) {
   int item = menuItems_[row];
   if (item != armedItem_) armedItem_ = -1;  // moving on cancels a pending confirmation
   switch (item) {
+    case MI_HELP: openHelp((int)m_.mode); return;
     case MI_THEME: m_.theme = (Theme)(((int)m_.theme + 1) % (int)Theme::COUNT); break;
     case MI_MOTION: m_.motion = (Motion)(((int)m_.motion + 1) % (int)Motion::COUNT); break;
     case MI_SCALE: scaleIdx_ = (scaleIdx_ + 1) % Engine::numScales(); e_->setScale(scaleIdx_, key_, octaves_); break;
@@ -467,6 +514,8 @@ void App::menuTap(int row) {
     case MI_TILT: tiltOn_ = !tiltOn_; e_->setTiltEnabled(tiltOn_); break;
     case MI_VOL: gVol = gVol % 10 + 1; e_->setMasterVolume(gVol / 10.f); break;
     case MI_TAPSND: tapSnd_ = !tapSnd_; if (tapSnd_) p_->vibrate(30, 160); break;
+    case MI_PIANOSZ: pianoSz_ = (pianoSz_ + 1) % layout::kPianoSizes; pianoStop(); e_->keysAllOff(); break;
+    case MI_SMPSET: setSamplePreset((samplePreset_ + 1) % Engine::numSamplePresets()); break;
     case MI_PIANO: case MI_GUITAR: case MI_GRID: {
       int md = item == MI_PIANO ? (int)Mode::PIANO : (item == MI_GUITAR ? (int)Mode::GUITAR : (int)Mode::GRID);
       modeMask_ ^= (uint16_t)(1u << md);
@@ -496,6 +545,7 @@ void App::menuAction(int item) {
       break;
     case MI_DELSMPL:  // forget the recording: SAMPLE mode / MIC kit go back to the built-in party sample
       e_->setSample(nullptr, 0, 0);
+      recordedSample_ = false;
       useDefaultSample();
       toast("SMPL CLR");
       break;
@@ -518,6 +568,9 @@ void App::menuAction(int item) {
       e_->gridReset();
       gridSavePending_ = true; gridSaveMs_ = nowMs_;
       e_->setSample(nullptr, 0, 0);
+      recordedSample_ = false;
+      samplePreset_ = 0;
+      e_->setSamplePreset(0);
       applyPreset(PRESET_PARTY);
       e_->seqReset();
       useDefaultSample();
@@ -539,6 +592,7 @@ void App::rebuildMenu() {
     char* v = menuVals_[n];
     bool armed = it == armedItem_;
     switch (it) {
+      case MI_HELP: snprintf(v, 12, "%s", "OPEN"); break;
       case MI_THEME: snprintf(v, 12, "%s", kThemeNames[(int)m_.theme]); break;
       case MI_MOTION: snprintf(v, 12, "%s", kMotionNames[(int)m_.motion]); break;
       case MI_SCALE: snprintf(v, 12, "%s", Engine::scaleName(scaleIdx_)); break;
@@ -552,6 +606,8 @@ void App::rebuildMenu() {
       case MI_PIANO: snprintf(v, 12, "%s", modeEnabled((int)Mode::PIANO) ? "ON" : "OFF"); break;
       case MI_GUITAR: snprintf(v, 12, "%s", modeEnabled((int)Mode::GUITAR) ? "ON" : "OFF"); break;
       case MI_GRID: snprintf(v, 12, "%s", modeEnabled((int)Mode::GRID) ? "ON" : "OFF"); break;
+      case MI_PIANOSZ: snprintf(v, 12, "%s", kPianoSzNames[pianoSz_]); break;
+      case MI_SMPSET: snprintf(v, 12, "%s", Engine::samplePresetName(samplePreset_)); break;
       case MI_PRESET:
         if (armed) snprintf(v, 12, "->%s", kPresetNames[1 - preset_]);
         else snprintf(v, 12, "%s", kPresetNames[preset_]);
@@ -565,6 +621,30 @@ void App::rebuildMenu() {
   }
   m_.menuCount = n;
   if (m_.menuSel >= n) m_.menuSel = n - 1;
+}
+
+void App::setSamplePreset(int p) {
+  samplePreset_ = ((p % Engine::numSamplePresets()) + Engine::numSamplePresets()) % Engine::numSamplePresets();
+  if (!recordedSample_) {  // a recorded sample wins; the choice is kept for after DEL SMPL
+    e_->setSamplePreset(samplePreset_);
+    useDefaultSample();
+  }
+  toast(Engine::samplePresetName(samplePreset_));
+}
+
+void App::openHelp(int page) {
+  m_.overlay = Overlay::HELP;
+  armedItem_ = -1;
+  setHelpPage(page);
+}
+void App::setHelpPage(int page) {
+  page = ((page % kNumHelpPages) + kNumHelpPages) % kNumHelpPages;
+  const HelpPage& h = kHelp[page];
+  m_.helpPage = page;
+  m_.helpPages = kNumHelpPages;
+  m_.helpTitle = h.title;
+  m_.helpLineCount = h.n;
+  for (int i = 0; i < kHelpLines; ++i) m_.helpLine[i] = i < h.n ? h.line[i] : "";
 }
 
 // ---------------------------------------------------------------- misc
@@ -590,7 +670,8 @@ void App::toast(const char* t) {
 }
 
 void App::saveSettings() {
-  Settings3 s3{};
+  Settings4 s4{};
+  Settings3& s3 = s4.v3;
   Settings& s = s3.v2;
   s.magic = kSettingsMagic;
   s.theme = (uint8_t)m_.theme; s.motion = (uint8_t)m_.motion;
@@ -605,15 +686,18 @@ void App::saveSettings() {
   s3.gtrTone = (uint8_t)gtrTone_; s3.gtrCapo = (uint8_t)gtrCapo_; s3.gtrSpeed = (uint8_t)gtrSpeed_;
   s3.gridAuto = gridAuto_ ? 1 : 0;
   s3.tapSound = tapSnd_ ? 1 : 0;
-  p_->saveSettings(&s3, sizeof s3);
+  s4.pianoFull = (uint8_t)pianoSz_;
+  s4.samplePreset = (uint8_t)samplePreset_;
+  p_->saveSettings(&s4, sizeof s4);
 }
 
 bool App::loadSettings() {
-  alignas(4) uint8_t buf[sizeof(Settings3)] = {};
+  alignas(4) uint8_t buf[sizeof(Settings4)] = {};
   int n = p_->loadSettings(buf, (int)sizeof buf);
-  const SettingsV1& s = *(const SettingsV1*)buf;  // common prefix of V1, V2 and V3
+  const SettingsV1& s = *(const SettingsV1*)buf;  // common prefix of V1 .. V4
   bool v1 = n == (int)sizeof(SettingsV1) && s.magic == kSettingsMagicV1;
-  bool v3 = n == (int)sizeof(Settings3) && s.magic == kSettingsMagic;
+  bool v4 = n == (int)sizeof(Settings4) && s.magic == kSettingsMagic;
+  bool v3 = (n == (int)sizeof(Settings3) && s.magic == kSettingsMagicV3) || v4;
   bool v2 = (n == (int)sizeof(Settings) && s.magic == kSettingsMagicV2) || v3;
   if (!v1 && !v2) return false;
   m_.theme = (Theme)(s.theme % (int)Theme::COUNT);
@@ -641,6 +725,11 @@ bool App::loadSettings() {
       gtrSpeed_ = s3.gtrSpeed % 3;
       gridAuto_ = s3.gridAuto != 0;
       tapSnd_ = s3.tapSound != 0;
+      if (v4) {
+        const Settings4& s4 = *(const Settings4*)buf;
+        pianoSz_ = s4.pianoFull < layout::kPianoSizes ? s4.pianoFull : layout::kPianoBig;
+        samplePreset_ = s4.samplePreset % Engine::numSamplePresets();
+      }
     }
   } else {  // saved by an older firmware: keep the user's own settings, add the PARTY loop
     preset_ = PRESET_PARTY;
@@ -653,6 +742,10 @@ bool App::loadSettings() {
 void App::update(uint32_t nowMs) {
   nowMs_ = nowMs;
   m_.nowMs = nowMs;
+
+  // safety net: a finger that is no longer down must not leave a PIANO note held (a release edge that was swallowed by
+  // a yellow-held FX, a menu / help overlay or a dropped touch report would otherwise hold an ORGAN note for ever)
+  if (!m_.touchDown && (pianoSemi_ >= 0 || pianoNoteCount_ > 0)) pianoStop();
 
   // key holds
   for (int k = 0; k < 2; ++k) {
@@ -668,6 +761,7 @@ void App::update(uint32_t nowMs) {
     recording_ = false;
     m_.overlay = Overlay::NONE;
     e_->setSample(nullptr, 0, 0);
+    recordedSample_ = false;
     useDefaultSample();
     toast("MIC ERR");
   }
@@ -797,11 +891,11 @@ void App::pianoPlay(int semi, float vel) {
 }
 void App::touchPiano(const TouchEv& t) {
   if (!t.down) { if (t.edgeUp) pianoStop(); return; }
-  int semi = layout::pianoKeyAt(t.px, t.py);
+  int semi = layout::pianoKeyAt(t.px, t.py, pianoSz_);
   if (semi < 0) { pianoStop(); return; }
   if (semi != pianoSemi_) {
     int x, y, w, h;
-    layout::pianoKeyRect(semi, x, y, w, h);
+    layout::pianoKeyRect(semi, x, y, w, h, pianoSz_);
     float v = 0.55f + 0.45f * ((float)(t.py - y) / (float)h);
     pianoPlay(semi, v < 0.4f ? 0.4f : (v > 1.f ? 1.f : v));
     buzz(5, 80);
@@ -824,6 +918,7 @@ void App::updPiano(const EngineMeters&) {
   m_.program = pianoTimbre_;
   m_.programName = kPianoNames[pianoTimbre_];
   m_.pianoBase = 36 + 12 * pianoOct_;
+  m_.pianoSize = pianoSz_;
   m_.chordModeName = kChordModeNames[chordMode_];
   m_.sustainOn = pedal_;
   m_.note = pianoSemi_ >= 0 ? m_.pianoBase + pianoSemi_ : -1;

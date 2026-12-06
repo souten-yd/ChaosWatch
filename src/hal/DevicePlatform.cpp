@@ -7,6 +7,7 @@
 //
 // Settings: Arduino Preferences (NVS), namespace "chaoswatch", key "cfg".
 #include "DevicePlatform.h"
+#include <string.h>
 #include <M5Unified.h>
 #ifdef CW_LAUNCHER
 #include "../launcher/back.h"
@@ -50,15 +51,13 @@ void DevicePlatform::vibrate(int ms, uint8_t strength) {
   vibOn_ = true;
 }
 
+// Requests only copy the data (any task, under the App lock); the flash write happens in flush() on the loop task.
 void DevicePlatform::saveSettings(const void* data, int len) {
-  if (!prefsOk_ || !data || len <= 0) return;
-  // Avoid needless flash wear: only write when the blob changed.
-  size_t cur = prefs_.isKey(kNvsKey) ? prefs_.getBytesLength(kNvsKey) : 0;
-  if (cur == (size_t)len && len <= 256) {
-    uint8_t old[256];
-    if (prefs_.getBytes(kNvsKey, old, (size_t)len) == (size_t)len && memcmp(old, data, (size_t)len) == 0) return;
-  }
-  prefs_.putBytes(kNvsKey, data, (size_t)len);
+  if (!data || len <= 0 || len > (int)sizeof cfgBuf_) return;
+  memcpy(cfgBuf_, data, (size_t)len);
+  cfgLen_ = len;
+  cfgPending_ = true;
+  cfgDueMs_ = millis() + kCoalesceMs;
 }
 
 int DevicePlatform::loadSettings(void* data, int maxLen) {
@@ -68,13 +67,41 @@ int DevicePlatform::loadSettings(void* data, int maxLen) {
   return (int)prefs_.getBytes(kNvsKey, data, n);
 }
 
-// GRID clips: own NVS key (the cfg blob stays small). Written only when the bytes changed.
+// GRID clips: own NVS key (the cfg blob stays small). Deferred like saveSettings().
 void DevicePlatform::saveBlob(const char* key, const void* data, int len) {
-  if (!prefsOk_ || !key || !data || len <= 0 || len > 4000) return;
-  static uint8_t old[4000];
-  size_t cur = prefs_.isKey(key) ? prefs_.getBytesLength(key) : 0;
-  if (cur == (size_t)len && prefs_.getBytes(key, old, (size_t)len) == (size_t)len && memcmp(old, data, (size_t)len) == 0) return;
-  prefs_.putBytes(key, data, (size_t)len);
+  if (!key || !data || len <= 0 || len > (int)sizeof blobBuf_) return;
+  strncpy(blobKey_, key, sizeof blobKey_ - 1);
+  blobKey_[sizeof blobKey_ - 1] = 0;
+  memcpy(blobBuf_, data, (size_t)len);
+  blobLen_ = len;
+  blobPending_ = true;
+  blobDueMs_ = millis() + kCoalesceMs;
+}
+
+// Loop task, outside the App lock. Writes only when the bytes changed (flash wear).
+void DevicePlatform::flush(uint32_t nowMs) {
+  static uint8_t old[4000];  // the one scratch buffer (compare before writing)
+  bool cfgDue = cfgPending_ && ((int32_t)(nowMs - cfgDueMs_) >= 0 || launchReq_);
+  bool blobDue = blobPending_ && ((int32_t)(nowMs - blobDueMs_) >= 0 || launchReq_);
+  if (cfgDue) {
+    cfgPending_ = false;
+    if (prefsOk_) {
+      size_t cur = prefs_.isKey(kNvsKey) ? prefs_.getBytesLength(kNvsKey) : 0;
+      bool same = cur == (size_t)cfgLen_ && prefs_.getBytes(kNvsKey, old, (size_t)cfgLen_) == (size_t)cfgLen_ && memcmp(old, cfgBuf_, (size_t)cfgLen_) == 0;
+      if (!same) prefs_.putBytes(kNvsKey, cfgBuf_, (size_t)cfgLen_);
+    }
+  }
+  if (blobDue) {
+    blobPending_ = false;
+    if (prefsOk_) {
+      size_t cur = prefs_.isKey(blobKey_) ? prefs_.getBytesLength(blobKey_) : 0;
+      bool same = cur == (size_t)blobLen_ && prefs_.getBytes(blobKey_, old, (size_t)blobLen_) == (size_t)blobLen_ && memcmp(old, blobBuf_, (size_t)blobLen_) == 0;
+      if (!same) prefs_.putBytes(blobKey_, blobBuf_, (size_t)blobLen_);
+    }
+  }
+#ifdef CW_LAUNCHER
+  if (launchReq_) cwlauncher::backToLauncher();  // stops the speaker, then asks the launcher to boot (does not return)
+#endif
 }
 
 int DevicePlatform::loadBlob(const char* key, void* data, int maxLen) {
@@ -94,7 +121,8 @@ bool DevicePlatform::canReturnToLauncher() const {
 
 void DevicePlatform::returnToLauncher() {
 #ifdef CW_LAUNCHER
-  cwlauncher::backToLauncher();  // stops the speaker, then asks the launcher to boot (does not return)
+  // the switch (partition table / boot flag writes) is flash work: flush() does it on the loop task after the pending saves
+  launchReq_ = true;
 #endif
 }
 

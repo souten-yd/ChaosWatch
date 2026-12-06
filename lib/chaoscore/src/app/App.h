@@ -95,6 +95,9 @@ class App {
   void useDefaultSample();
   void setWave(const int16_t* data, int samples);
   void menuAction(int item);
+  void setSamplePreset(int p);
+  void openHelp(int page);
+  void setHelpPage(int page);
 
   Engine* e_ = nullptr;
   Platform* p_ = nullptr;
@@ -129,6 +132,9 @@ class App {
   int nPts_ = 0, lastPx_ = 233, lastPy_ = 233;
   struct GFinger { bool on = false; int id = 0; bool left = false; float lastY = -1; };
   GFinger gf_[2];
+  int pianoSz_ = 0;          // PIANO SZ: layout::kPianoBig (default) / kPianoFull / kPianoHuge
+  int samplePreset_ = 0;     // synthesized sample set (SMP SET)
+  bool recordedSample_ = false;  // a mic recording is loaded (it wins over the synthesized set)
   uint16_t modeMask_ = 0x3F;  // bit per Mode: which modes the blue key cycles through
   int pianoTimbre_ = 0, pianoOct_ = 1, chordMode_ = 0;
   bool pedal_ = false;

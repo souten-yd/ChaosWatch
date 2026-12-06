@@ -29,9 +29,15 @@ inline uint16_t blend565(uint16_t a, uint16_t b, uint8_t t) {
   return (uint16_t)((r << 11) | (g << 5) | bl);
 }
 
+// Which part of the picture is being drawn (for the device's per-section timing in [stat]; no effect on pixels).
+enum GfxSection : int { SEC_CONTENT = 0, SEC_TEXT, SEC_RING, SEC_PLAY, SEC_BG, SEC_SPEC, SEC_FIG, SEC_TRAIL, SEC_COUNT };
+
 class Gfx {
  public:
   virtual ~Gfx() {}
+  // Enter a section, returns the previous one (use SectionScope).
+  int section(int id) { int o = sec_; sec_ = id; if (o != id) onSection(o, id); return o; }
+  virtual void onSection(int from, int to) { (void)from; (void)to; }
   virtual int width() const = 0;
   virtual int height() const = 0;
 
@@ -41,10 +47,35 @@ class Gfx {
   virtual void fillRect(int x, int y, int w, int h, uint16_t c) = 0;
   virtual void drawRect(int x, int y, int w, int h, uint16_t c) = 0;
   virtual void fillRoundRect(int x, int y, int w, int h, int r, uint16_t c) = 0;
+  // 1 px outline of a rounded rectangle (cheap: only the perimeter is written). Default = square outline.
+  virtual void drawRoundRect(int x, int y, int w, int h, int r, uint16_t c) { (void)r; drawRect(x, y, w, h, c); }
   virtual void drawCircle(int x, int y, int r, uint16_t c) = 0;
   virtual void fillCircle(int x, int y, int r, uint16_t c) = 0;
   virtual void fillTriangle(int x0, int y0, int x1, int y1, int x2, int y2, uint16_t c) = 0;
   virtual void fillArc(int x, int y, int r0, int r1, float a0, float a1, uint16_t c) = 0;
+  // Restrict all drawing to a rectangle (used by the retained-mode frame, see TileGfx.h). Default: no clipping support.
+  virtual void setClip(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; }
+  virtual void clearClip() {}
+  // A group of drawing calls that the device flushes to the panel as one unit (the flush covers what was drawn inside).
+  virtual void beginBatch() {}
+  virtual void endBatch() {}
+  // Band (strip) rendering, see TileGfx.h. A target that has a small fast work buffer (device: internal RAM) offers it here:
+  //   bandPixels()        capacity in pixels (0 = not supported)
+  //   bandOpen(x,y,w,h)   w*h <= bandPixels(). Returns a Gfx that draws in PICTURE coordinates into a work buffer that covers
+  //                       exactly that rectangle (the buffer starts black; everything outside the rectangle is clipped).
+  //   bandClose()         copies the finished buffer to (x,y) of this target, line by line (inside beginBatch..endBatch).
+  virtual int bandPixels() const { return 0; }
+  virtual Gfx* bandOpen(int x, int y, int w, int h) { (void)x; (void)y; (void)w; (void)h; return nullptr; }
+  virtual void bandClose() {}
+
+ protected:
+  int sec_ = SEC_CONTENT;
+};
+
+struct SectionScope {
+  Gfx& g; int prev;
+  SectionScope(Gfx& g_, int id) : g(g_), prev(g_.section(id)) {}
+  ~SectionScope() { g.section(prev); }
 };
 
 }  // namespace cw

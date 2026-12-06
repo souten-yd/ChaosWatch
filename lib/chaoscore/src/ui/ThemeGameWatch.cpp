@@ -38,6 +38,7 @@ SegFont lcdAlpha(float w, float h, float th) {
 }
 
 void bezel(const Frame& f, bool dimAll) {
+  SectionScope secRing_(f.g, SEC_RING);
   Gfx& g = f.g; const UiModel& m = f.m;
   circ(g, CX, CY, 205, FRAME);
   circ(g, CX, CY, 204, FRAME);

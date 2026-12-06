@@ -41,36 +41,88 @@ int padAt(int px, int py) {
 }
 
 // ------------------------------------------------------------------ PIANO
-static const int8_t kWhiteSemi[7] = {0, 2, 4, 5, 7, 9, 11};
-static const int8_t kBlackAfter[5] = {0, 1, 3, 4, 5};  // black key sits after white key i
-static const int8_t kBlackSemi[5] = {1, 3, 6, 8, 10};
+namespace {
+struct PKey { int8_t semi; uint8_t row; int16_t x, w; uint8_t black; };
+struct PLayout {
+  PKey keys[24];
+  int n = 0;
+  int rowWhites[2] = {};
+  int keyW = 42, blackW = 26, x0 = 86;
+  int whiteAt[2][8] = {};  // row, index -> semitone
+  uint8_t exists[24] = {};
+};
+PLayout gP[kPianoSizes];
+bool gPInit = false;
 
-void pianoKeyRect(int semi, int& x, int& y, int& w, int& h) {
-  int row = semi / 12, s = semi % 12;
-  y = kPianoRowY[row];
-  for (int i = 0; i < 7; ++i)
-    if (kWhiteSemi[i] == s) { x = kPianoX0 + i * kPianoWW; w = kPianoWW; h = kPianoWH; return; }
-  for (int b = 0; b < 5; ++b)
-    if (kBlackSemi[b] == s) { x = kPianoX0 + (kBlackAfter[b] + 1) * kPianoWW - kPianoBW / 2; w = kPianoBW; h = kPianoBH; return; }
+void buildLayout(PLayout& L, const int8_t* r0, int n0, const int8_t* r1, int n1) {
+  L.rowWhites[0] = n0; L.rowWhites[1] = n1;
+  int n = n0;  // both rows have the same number of keys in every layout
+  L.keyW = n == 7 ? 42 : (n == 5 ? 58 : 72);
+  L.blackW = n == 7 ? 26 : (n == 5 ? 36 : 45);
+  L.x0 = kCX - n * L.keyW / 2;
+  for (int row = 0; row < 2; ++row) {
+    const int8_t* w = row == 0 ? r0 : r1;
+    int cnt = row == 0 ? n0 : n1;
+    for (int i = 0; i < cnt; ++i) {
+      L.whiteAt[row][i] = w[i];
+      L.keys[L.n++] = {w[i], (uint8_t)row, (int16_t)(L.x0 + i * L.keyW), (int16_t)L.keyW, 0};
+      L.exists[w[i]] = 1;
+    }
+    for (int i = 0; i + 1 < cnt; ++i)
+      if (w[i + 1] - w[i] == 2) {  // a black key sits between two white keys a whole tone apart
+        L.keys[L.n++] = {(int8_t)(w[i] + 1), (uint8_t)row, (int16_t)(L.x0 + (i + 1) * L.keyW - L.blackW / 2), (int16_t)L.blackW, 1};
+        L.exists[w[i] + 1] = 1;
+      }
+  }
+}
+void initLayouts() {
+  if (gPInit) return;
+  static const int8_t f0[7] = {0, 2, 4, 5, 7, 9, 11}, f1[7] = {12, 14, 16, 17, 19, 21, 23};
+  static const int8_t b0[5] = {0, 2, 4, 5, 7}, b1[5] = {9, 11, 12, 14, 16};
+  static const int8_t h0[4] = {0, 2, 4, 5}, h1[4] = {7, 9, 11, 12};
+  buildLayout(gP[kPianoFull], f0, 7, f1, 7);
+  buildLayout(gP[kPianoBig], b0, 5, b1, 5);
+  buildLayout(gP[kPianoHuge], h0, 4, h1, 4);
+  gPInit = true;
+}
+inline const PLayout& layoutOf(int size) { initLayouts(); return gP[size < 0 || size >= kPianoSizes ? kPianoFull : size]; }
+}  // namespace
+
+bool pianoKeyExists(int semi, int size) { return semi >= 0 && semi < 24 && layoutOf(size).exists[semi]; }
+
+void pianoKeyRect(int semi, int& x, int& y, int& w, int& h, int size) {
+  const PLayout& L = layoutOf(size);
+  for (int i = 0; i < L.n; ++i)
+    if (L.keys[i].semi == semi) {
+      x = L.keys[i].x; w = L.keys[i].w; y = kPianoRowY[L.keys[i].row]; h = L.keys[i].black ? kPianoBH : kPianoWH;
+      return;
+    }
   x = y = w = h = 0;
 }
 
-int pianoKeyAt(int px, int py) {
-  if (radiusOf(px, py) >= (float)kRingInner) return -1;
-  for (int row = 0; row < 2; ++row) {
-    int y0 = kPianoRowY[row];
-    if (py < y0 || py >= y0 + kPianoWH) continue;
-    if (py < y0 + kPianoBH) {
-      for (int b = 0; b < 5; ++b) {
-        int cx = kPianoX0 + (kBlackAfter[b] + 1) * kPianoWW;
-        if (px >= cx - kPianoBW / 2 && px < cx + kPianoBW / 2) return row * 12 + kBlackSemi[b];
-      }
+// Touch test. Compared with the drawn keys: the rows meet at y = 210 (the drawn gap was 8 px of dead glass), the upper
+// row starts at y = 60 and the lower row runs down to y = 362, the first / last white key stretch sideways to the edge
+// of the face, black keys are 8 px wider than drawn (and reach 8 px below their drawn end) and win over the white key
+// under them.
+int pianoKeyAt(int px, int py, int size) {
+  if (radiusOf(px, py) >= (float)kPianoReach) return -1;
+  const int kSplit = 210, kTop = 60, kBottom = 362;
+  if (py < kTop || py >= kBottom) return -1;
+  const PLayout& L = layoutOf(size);
+  int row = py < kSplit ? 1 : 0;
+  int y0 = kPianoRowY[row];
+  if (py < y0 + kPianoBH + 8) {
+    for (int i = 0; i < L.n; ++i) {
+      const PKey& k = L.keys[i];
+      if (!k.black || k.row != row) continue;
+      if (px >= k.x - 4 && px < k.x + k.w + 4) return k.semi;
     }
-    int i = (px - kPianoX0) / kPianoWW;
-    if (px < kPianoX0 || i < 0 || i > 6) return -1;
-    return row * 12 + kWhiteSemi[i];
   }
-  return -1;
+  int i = px - L.x0;
+  i = i < 0 ? 0 : i / L.keyW;  // left of the first key: clamp to it
+  int n = L.rowWhites[row];
+  if (i > n - 1) i = n - 1;
+  return L.whiteAt[row][i];
 }
 
 // ------------------------------------------------------------------ GUITAR

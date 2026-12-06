@@ -119,14 +119,18 @@ int main(int argc, char** argv) {
     CHECK(!strcmp(m.kitName, "HOUSE"));
     CHECK(m.arpOn);
     CHECK(m.hasSample && m.sampleSeconds > 3.9f);
-    CHECK(m.loopLayers == 2 && m.loopPlay);
-    // audible without touching anything
+    CHECK(m.loopLayers == 2 && !m.loopPlay);  // prepared, but waiting
+    // silent at boot: nothing sounds until the user does something
     r.run(4.f);
-    double idle = r.rms(r.audio.size() / 3, r.audio.size());
-    printf("idle (loop only) RMS %.3f\n", idle);
-    CHECK(idle > 0.05);
-    // a touch on top
+    double idle = r.rms(0, r.audio.size());
+    printf("idle after boot RMS %.5f (must be silent)\n", idle);
+    CHECK(idle < 0.0005);
+    CHECK(r.app.model().loopLayers == 2 && !r.app.model().loopPlay);
+    // the first touch starts the PARTY loop (and plays the touched note)
+    size_t at = r.audio.size();
     r.drag(2.f, 120, 300, 380, 200);
+    CHECK(r.app.model().loopPlay);
+    CHECK(r.rms(at, r.audio.size()) > 0.05);
     r.run(0.5f, true, 200, 150);
     r.run(0.3f);
     r.drag(2.f, 380, 160, 120, 260);
@@ -236,7 +240,7 @@ int main(int argc, char** argv) {
     r.init();
     r.chord();
     CHECK(r.rowOf("LAUNCHER") < 0);
-    CHECK(r.app.model().menuCount == 18);
+    CHECK(r.app.model().menuCount == 21);
   }
 
   printf(g_fail ? "party_demo: %d FAILED\n" : "party_demo: all passed\n", g_fail);

@@ -62,6 +62,7 @@ void paper(const Frame& f) {
 }
 
 void bezel(const Frame& f, bool dimAll) {
+  SectionScope secRing_(f.g, SEC_RING);
   Gfx& g = f.g; const UiModel& m = f.m;
   arcFill(g, CX, CY, 204, 236, 0, 360, BG);
   circ(g, CX, CY, 204, DIM);

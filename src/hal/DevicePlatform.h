@@ -10,10 +10,13 @@ namespace cwhal {
 class DevicePlatform : public cw::Platform {
  public:
   void begin(MicRecorder* mic);
-  // UI task, once per frame: ends vibration pulses.
+  // UI task, once per frame, under the App lock: ends vibration pulses.
   void tick(uint32_t nowMs);
+  // Loop task only: the deferred flash work (NVS / the launcher switch stop the cache of the whole chip while they run).
+  void flush(uint32_t nowMs);
 
-  // cw::Platform (all called from the UI task by the App)
+  // cw::Platform (called by the App on the loop task). saveSettings / saveBlob / returnToLauncher only copy the request;
+  // flush() does the flash write later (one write after a burst of changes).
   void beginMicRecording(float maxSeconds) override;
   void endMicRecording() override;
   void vibrate(int ms, uint8_t strength) override;
@@ -31,6 +34,19 @@ class DevicePlatform : public cw::Platform {
   bool vibOn_ = false;
   uint32_t vibStopMs_ = 0;
   bool vibAvailable_ = true;
+
+  // deferred flash work (see flush())
+  uint8_t cfgBuf_[256];
+  int cfgLen_ = 0;
+  bool cfgPending_ = false;
+  uint32_t cfgDueMs_ = 0;
+  char blobKey_[16] = {};
+  uint8_t blobBuf_[4000];
+  int blobLen_ = 0;
+  bool blobPending_ = false;
+  uint32_t blobDueMs_ = 0;
+  bool launchReq_ = false;
+  static constexpr uint32_t kCoalesceMs = 400;  // wait for the burst of changes to end, then write once
 };
 
 }  // namespace cwhal

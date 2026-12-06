@@ -21,6 +21,7 @@ enum class Overlay : uint8_t {
   NONE = 0,
   MENU,       // settings menu (theme, motion, scale, key, bpm, arp, tilt ...)
   RECORDING,  // mic is capturing (speaker muted - hardware is half-duplex)
+  HELP,       // short how-to pages, one per mode (opened from the settings menu)
 };
 
 // Display themes - selectable in the settings menu.
@@ -30,6 +31,11 @@ enum class Theme : uint8_t {
   GAMEWATCH,    // reflective grey-green LCD, black pre-drawn figures, frame-skipped animation
   NEON,         // vector-scope / neon rings, glow trails, max motion
   BLUEPRINT,    // technical-drawing look: thin lines, measurements, cyan on navy
+  VAPOR,        // sunset gradient: violet to magenta to orange, soft sun, grid floor
+  TERMINAL,     // green phosphor CRT: scanlines, block cursor, all text
+  PAPER,        // paper and ink: bright, hand-drawn style strokes, one red stamp colour
+  AURORA,       // dark sky with drifting green / teal / violet light ribbons
+  CANDY,        // pastel and round: big soft shapes, bright background
   COUNT
 };
 
@@ -45,7 +51,8 @@ struct MenuItemView {
   const char* value;  // <= 8 chars, uppercase
 };
 
-constexpr int kMaxMenuItems = 20;
+constexpr int kMaxMenuItems = 24;
+constexpr int kHelpLines = 8;
 constexpr int kNumPads = 16;
 constexpr int kNumSteps = 16;
 constexpr int kWaveOverview = 96;  // points in sample waveform overview
@@ -131,6 +138,7 @@ struct UiModel {
   int pianoBase = 48;                 // MIDI note of the lower row's C (the upper row is +12)
   uint8_t keyLit[kPianoKeys] = {};    // 0..255 flash per key (index = semitone above pianoBase)
   uint8_t keyRole[kPianoKeys] = {};   // 0 out of scale, 1 in scale, 2 key root
+  int pianoSize = 0;                  // 0 BIG (5+5 keys), 1 FULL (7+7), 2 HUGE (4+4): layout::kPiano*
   const char* chordModeName = "OFF";  // OFF / TRIAD / 7TH
   bool sustainOn = false;
 
@@ -159,6 +167,12 @@ struct UiModel {
   int menuCount = 0;
   int menuSel = 0;
   MenuItemView menu[kMaxMenuItems] = {};
+
+  // HELP overlay: one page per mode (+ one for the menu). Lines are static text, <= 22 characters.
+  int helpPage = 0, helpPages = 0;
+  const char* helpTitle = "";
+  const char* helpLine[kHelpLines] = {};
+  int helpLineCount = 0;
 
   // toast (short message after a key press), e.g. "ACID" / "KIT 909"
   const char* toast = "";

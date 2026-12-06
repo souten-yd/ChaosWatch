@@ -8,25 +8,50 @@
 #include <string.h>
 #include <vector>
 #include <algorithm>
+#include <memory>
 #include "gfx/Gfx.h"
+#include "gfx/OffsetGfx.h"
 
 namespace cw {
 
 class SoftGfx : public Gfx {
  public:
-  SoftGfx(int w, int h) : w_(w), h_(h), px_(w * h, 0) {}
+  SoftGfx(int w, int h) : w_(w), h_(h), px_(w * h, 0), cx1_(w - 1), cy1_(h - 1) {}
   int width() const override { return w_; }
   int height() const override { return h_; }
   const uint16_t* pixels() const { return px_.data(); }
 
-  void fillScreen(uint16_t c) override { std::fill(px_.begin(), px_.end(), c); }
+  // Band (strip) rendering like the device (see Gfx.h / TileGfx.h): a separate small canvas, copied back line by line.
+  void setBandPixels(int n) { bandPx_ = n; }
+  int bandPixels() const override { return bandPx_; }
+  Gfx* bandOpen(int x, int y, int w, int h) override {
+    if (bandPx_ <= 0 || w < 1 || h < 1 || (long)w * h > bandPx_) return nullptr;
+    bx_ = x; by_ = y; bw_ = w; bh_ = h;
+    band_.reset(new SoftGfx(w, h));  // starts black
+    bandOff_.reset(new OffsetGfx(*band_, x, y, w_, h_));
+    return bandOff_.get();
+  }
+  void bandClose() override {
+    for (int j = 0; j < bh_; ++j) {
+      int yy = by_ + j;
+      if (yy < 0 || yy >= h_) continue;
+      for (int i = 0; i < bw_; ++i) { int xx = bx_ + i; if (xx >= 0 && xx < w_) px_[yy * w_ + xx] = band_->px_[j * bw_ + i]; }
+    }
+  }
+
+  void setClip(int x, int y, int w, int h) override { cx0_ = std::max(0, x); cy0_ = std::max(0, y); cx1_ = std::min(w_ - 1, x + w - 1); cy1_ = std::min(h_ - 1, y + h - 1); }
+  void clearClip() override { cx0_ = cy0_ = 0; cx1_ = w_ - 1; cy1_ = h_ - 1; }
+  void fillScreen(uint16_t c) override {
+    if (cx0_ == 0 && cy0_ == 0 && cx1_ == w_ - 1 && cy1_ == h_ - 1) { std::fill(px_.begin(), px_.end(), c); return; }
+    for (int y = cy0_; y <= cy1_; ++y) hline(cx0_, cx1_, y, c);
+  }
   void drawPixel(int x, int y, uint16_t c) override {
-    if ((unsigned)x < (unsigned)w_ && (unsigned)y < (unsigned)h_) px_[y * w_ + x] = c;
+    if (x >= cx0_ && x <= cx1_ && y >= cy0_ && y <= cy1_) px_[y * w_ + x] = c;
   }
   void hline(int x0, int x1, int y, uint16_t c) {
-    if ((unsigned)y >= (unsigned)h_) return;
+    if (y < cy0_ || y > cy1_) return;
     if (x0 > x1) std::swap(x0, x1);
-    x0 = std::max(x0, 0); x1 = std::min(x1, w_ - 1);
+    x0 = std::max(x0, cx0_); x1 = std::min(x1, cx1_);
     for (int x = x0; x <= x1; ++x) px_[y * w_ + x] = c;
   }
   void drawLine(int x0, int y0, int x1, int y1, uint16_t c) override {
@@ -62,6 +87,26 @@ class SoftGfx : public Gfx {
       hline(x + inset, x + w - 1 - inset, y + j, c);
     }
   }
+  // outline = fillRoundRect(outer) minus fillRoundRect(inner, inset 1): same rasterization as the fills
+  void drawRoundRect(int x, int y, int w, int h, int r, uint16_t c) override {
+    if (w <= 1 || h <= 1) { fillRect(x, y, w, h, c); return; }
+    auto span = [&](int rx, int ry, int rw, int rh, int rr, int j, int& a, int& b) {
+      rr = std::min(rr, std::min(rw, rh) / 2);
+      int inset = 0, dy = -1;
+      if (j < rr) dy = rr - j - 1; else if (j >= rh - rr) dy = j - (rh - rr);
+      if (dy >= 0) { float fy = dy + 0.5f; inset = rr - (int)floorf(sqrtf(std::max(0.f, (float)rr * rr - fy * fy)) + 0.5f); }
+      a = rx + inset; b = rx + rw - 1 - inset; (void)ry;
+    };
+    for (int j = 0; j < h; ++j) {
+      int a0, a1;
+      span(x, y, w, h, r, j, a0, a1);
+      if (j == 0 || j == h - 1 || w <= 2 || h <= 2) { hline(a0, a1, y + j, c); continue; }
+      int b0, b1;
+      span(x + 1, y + 1, w - 2, h - 2, std::max(0, r - 1), j - 1, b0, b1);
+      if (b0 > a0) hline(a0, std::min(b0 - 1, a1), y + j, c);
+      if (b1 < a1) hline(std::max(b1 + 1, a0), a1, y + j, c);
+    }
+  }
   void drawCircle(int cx, int cy, int r, uint16_t c) override {
     int x = r, y = 0, err = 1 - r;
     while (x >= y) {
@@ -85,11 +130,13 @@ class SoftGfx : public Gfx {
     if (y0 > y1) { std::swap(y0, y1); std::swap(x0, x1); }
     if (y0 == y2) { hline(std::min({x0, x1, x2}), std::max({x0, x1, x2}), y0, c); return; }
     for (int y = y0; y <= y2; ++y) {
-      float xa = x0 + (float)(x2 - x0) * (y - y0) / (y2 - y0);
-      float xb;
-      if (y < y1) xb = (y1 == y0) ? x1 : x0 + (float)(x1 - x0) * (y - y0) / (y1 - y0);
-      else xb = (y2 == y1) ? x1 : x1 + (float)(x2 - x1) * (y - y1) / (y2 - y1);
-      hline((int)lroundf(xa), (int)lroundf(xb), y, c);
+      // Offsets are rounded relative to the vertex, so the result does not depend on where the triangle sits (a band drawn
+      // with a shifted origin must give the same pixels as the full picture).
+      int ia = x0 + (int)floorf((float)(x2 - x0) * (y - y0) / (y2 - y0) + 0.5f);
+      int ib;
+      if (y < y1) ib = (y1 == y0) ? x1 : x0 + (int)floorf((float)(x1 - x0) * (y - y0) / (y1 - y0) + 0.5f);
+      else ib = (y2 == y1) ? x1 : x1 + (int)floorf((float)(x2 - x1) * (y - y1) / (y2 - y1) + 0.5f);
+      hline(ia, ib, y, c);
     }
   }
   void fillArc(int cx, int cy, int r0, int r1, float a0, float a1, uint16_t c) override {
@@ -139,6 +186,10 @@ class SoftGfx : public Gfx {
  private:
   int w_, h_;
   std::vector<uint16_t> px_;
+  int cx0_ = 0, cy0_ = 0, cx1_, cy1_;
+  int bandPx_ = 0, bx_ = 0, by_ = 0, bw_ = 0, bh_ = 0;
+  std::unique_ptr<SoftGfx> band_;
+  std::unique_ptr<OffsetGfx> bandOff_;
 };
 
 }  // namespace cw

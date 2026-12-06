@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "engine/DefaultSample.h"
+#include "engine/SamplePresets.h"
 #include "engine/Dsp.h"
 #include "engine/PlayVoices.h"
 #include "engine/Programs.h"
@@ -61,6 +62,7 @@ constexpr int kStut = 16384;          // stutter freeze buffer
 constexpr int kDelayLen = 16384;      // tempo delay (~0.5 s)
 constexpr int kFxDelayLen = 16384;
 constexpr int kNumDrumVoices = 10;
+constexpr int kSoftVoices = 6;        // above this many sounding PIANO / GRID voices the ringing-out ones are shortened
 constexpr int kNumLayers = 4;
 
 struct SampleRef {
@@ -102,7 +104,9 @@ struct SynthVoice {
 
   float env = 0, fenv = 0;
   float ph[6] = {};
-  float lfo = 0, vib = 0;
+  float lfo = 0, lfoB = 0, vib = 0;
+  float pe = 0;        // fast pitch envelope of the struck drum-like programs (BOOM / SYNTOM / ...)
+  float cPe = 1;
   Svf f, f2, f3;
   float crushHold = 0;
   int crushCnt = 0;
@@ -133,7 +137,7 @@ struct SynthVoice {
     f.reset(); f2.reset(); f3.reset();
   }
 
-  const SynthProg& P() const { return kSynthProgs[sampleMode ? kNumSynthProgs - 1 : prog]; }
+  const SynthProg& P() const { return kSynthProgs[sampleMode ? kSampleSynthProg : prog]; }
 
   // Gate/note events from the performer.
   void noteOn(float n, bool retrig, const Ctx& c) {
@@ -145,7 +149,9 @@ struct SynthVoice {
     }
     if (wasOff || retrig) {
       fenv = 1.f;
+      pe = 1.f;
       if (!sampleMode && P().osc == O_PLUCK) excite(n);
+      if (!sampleMode && (P().osc == O_BOOM || P().osc == O_TOM)) ph[0] = ph[1] = 0.f;
       if (sampleMode || P().osc == O_SAMPLE) {
         if (wasOff || sprog == S_STUTTER) { spos = spos2 = spos3 = 0; stutPos = 0; }
         if (sampleMode && sprog == S_REVERSE && wasOff) spos = c.sample.len - 1;
@@ -177,7 +183,16 @@ struct SynthVoice {
     if (!sampleMode) {
       switch (p.osc) {
         case O_ACID: co = p.cutoff * powf(p.cutoffTop / p.cutoff, yy) * exp2f(fenv * p.envAmt * (0.3f + yy)); break;
-        case O_SAW: case O_SQR: case O_SUPER: case O_PWMPAD: co *= exp2f(fenv * p.envAmt); break;
+        case O_SAW: case O_SQR: case O_SUPER: case O_PWMPAD: case O_REESE: case O_CLAV: co *= exp2f(fenv * p.envAmt); break;
+        case O_BRASS: co *= exp2f(p.envAmt * (1.f - fenv)); break;  // swells open, then settles
+        case O_DRONE: lfo += 0.11f * n * kInvSR; lfo -= floorf(lfo); co *= exp2f(0.9f * sinLookup(lfo)); break;
+        case O_WIND: {  // a resonant band that wanders around the note; Y = how fast
+          lfo += (0.15f + yy * 3.f) * n * kInvSR; lfo -= floorf(lfo);
+          lfoB += (0.23f + yy * 1.7f) * n * kInvSR; lfoB -= floorf(lfoB);
+          float w = 0.6f * sinLookup(lfo) + 0.4f * sinLookup(lfoB + 0.3f);
+          co = clampf(mtof(cur) * 1.5f * exp2f(1.3f * w), 200.f, 9000.f);
+          break;
+        }
         case O_WOBBLE: {
           static const float rates[] = {0.5f, 1, 2, 3, 4, 6, 8};  // cycles per beat
           int ri = (int)clampf(yy * 7.f, 0, 6.99f);
@@ -199,15 +214,22 @@ struct SynthVoice {
     float q = p.res;
     if (!sampleMode && p.osc == O_NOISE) q = 1.f + yy * 24.f;
     f.set(co, q, kSR);
-    if (!sampleMode && p.osc == O_FORMANT) {
-      // vowel morph A-E-I-O-U along Y
+    if (!sampleMode && (p.osc == O_FORMANT || p.osc == O_WHISPER || p.osc == O_CHOIR)) {
+      // vowel morph along Y: VOX / WHISPER = A-E-I-O-U, CHOIR = AH - OH - OO
       static const float F[5][3] = {{730, 1090, 2440}, {530, 1840, 2480}, {270, 2290, 3010}, {570, 840, 2410}, {300, 870, 2240}};
-      float v = yy * 3.999f;
+      static const float FC[3][3] = {{730, 1090, 2440}, {570, 840, 2410}, {300, 870, 2240}};
+      bool choir = p.osc == O_CHOIR;
+      float v = yy * (choir ? 1.999f : 3.999f);
       int i = (int)v; float t = v - i;
-      f.set(lerpf(F[i][0], F[i + 1][0], t), 9.f, kSR);
-      f2.set(lerpf(F[i][1], F[i + 1][1], t), 11.f, kSR);
-      f3.set(lerpf(F[i][2], F[i + 1][2], t), 12.f, kSR);
+      const float (*T)[3] = choir ? FC : F;
+      float q1 = p.osc == O_WHISPER ? 5.f : (choir ? 8.f : 9.f);
+      f.set(lerpf(T[i][0], T[i + 1][0], t), q1, kSR);
+      f2.set(lerpf(T[i][1], T[i + 1][1], t), q1 + 2.f, kSR);
+      f3.set(lerpf(T[i][2], T[i + 1][2], t), q1 + 3.f, kSR);
     }
+    cPe = 1.f;
+    if (!sampleMode && p.osc == O_BOOM) { cFdec = expCoef(0.12f + yy * 1.6f, kSR); cPe = expCoef(0.045f, kSR); }
+    if (!sampleMode && p.osc == O_TOM) { cFdec = expCoef(0.08f + yy * 0.5f, kSR); cPe = expCoef(0.030f, kSR); }
     // vibrato from tilt
     vib += 5.5f * n * kInvSR; vib -= floorf(vib);
     yparam = yy;
@@ -233,6 +255,9 @@ struct SynthVoice {
       // envelopes
       if (gate) env += (1.f - env) * cAtk; else env -= env * cRel;
       fenv -= fenv * cFdec;
+      pe -= pe * cPe;
+      if (fenv < 1e-5f) fenv = 0.f;  // no denormals: powers of fenv (e^4 in MARIMBA / GAMELAN) would otherwise crawl
+      if (pe < 1e-5f) pe = 0.f;
       float s = 0;
       switch (osc) {
         case O_SAW: case O_ACID: {
@@ -357,6 +382,190 @@ struct SynthVoice {
             ph[k] += dt * hm[k]; if (ph[k] >= 1.f) ph[k] -= 1.f;
           }
           s = softclip(s * p.drive * 0.6f);
+          break;
+        }
+        case O_SYNC: {
+          float ratio = 1.f + yy * 4.f * (0.55f + 0.45f * fenv);
+          float d2 = dt * ratio;
+          ph[0] += dt;
+          ph[1] += d2;
+          if (ph[0] >= 1.f) { ph[0] -= 1.f; ph[1] = ph[0] * ratio; }  // hard sync keeps the fractional phase
+          ph[1] -= floorf(ph[1]);
+          s = f.lp((2.f * ph[1] - 1.f - polyblep(ph[1], fminf(d2, 0.45f))) * 0.8f * p.drive);
+          break;
+        }
+        case O_SUB: {
+          s = softclip(sinLookup(ph[0]) * (1.f + yy * 6.f)) * (1.f / (1.f + yy * 0.4f));
+          ph[0] += dt; if (ph[0] >= 1.f) ph[0] -= 1.f;
+          break;
+        }
+        case O_REESE: {
+          float d = 0.002f + yy * 0.012f;
+          static const float mul[3] = {-1.f, 1.f, 0.4f};
+          float a = 0;
+          for (int k = 0; k < 3; ++k) {
+            float dk = dt * (1.f + mul[k] * d);
+            a += 2.f * ph[k] - 1.f - polyblep(ph[k], dk);
+            ph[k] += dk; if (ph[k] >= 1.f) ph[k] -= 1.f;
+          }
+          float sub = sinLookup(ph[3]); ph[3] += dt * 0.5f; if (ph[3] >= 1.f) ph[3] -= 1.f;
+          s = f.lp(a * 0.4f * p.drive) + sub * 0.35f;
+          break;
+        }
+        case O_FMBASS: {
+          float idx = 0.3f + yy * 5.f * fenv;
+          s = sinLookup(ph[0] + idx * 0.159f * sinLookup(ph[1])) + 0.4f * sinLookup(ph[2]);
+          ph[0] += dt; ph[1] += dt; ph[2] += dt * 0.5f;
+          if (ph[0] >= 1.f) ph[0] -= 1.f;
+          if (ph[1] >= 1.f) ph[1] -= 1.f;
+          if (ph[2] >= 1.f) ph[2] -= 1.f;
+          s *= 0.7f;
+          break;
+        }
+        case O_STRINGS: {  // 3 saws, each drifting on its own slow LFO (ensemble)
+          float a = 0;
+          for (int k = 0; k < 3; ++k) {
+            float dk = dt * (1.f + (k - 1) * 0.005f + sinLookup(ph[3 + k]) * 0.0035f);
+            a += 2.f * ph[k] - 1.f - polyblep(ph[k], dk);
+            ph[k] += dk; if (ph[k] >= 1.f) ph[k] -= 1.f;
+            ph[3 + k] += (0.31f + 0.17f * k) * kInvSR; if (ph[3 + k] >= 1.f) ph[3 + k] -= 1.f;
+          }
+          s = f.lp(a * 0.4f);
+          break;
+        }
+        case O_DRONE: {
+          float a = 2.f * ph[0] - 1.f - polyblep(ph[0], dt);
+          float d1 = dt * 1.004f;
+          float b = 2.f * ph[1] - 1.f - polyblep(ph[1], d1);
+          float d2 = dt * 1.4983f;
+          float c5 = 2.f * ph[2] - 1.f - polyblep(ph[2], d2);
+          ph[0] += dt; if (ph[0] >= 1.f) ph[0] -= 1.f;
+          ph[1] += d1; if (ph[1] >= 1.f) ph[1] -= 1.f;
+          ph[2] += d2; if (ph[2] >= 1.f) ph[2] -= 1.f;
+          float sub = sinLookup(ph[3]); ph[3] += dt * 0.5f; if (ph[3] >= 1.f) ph[3] -= 1.f;
+          s = f.lp((a + b + c5 * yy * 0.8f) * 0.4f) + sub * 0.3f;
+          break;
+        }
+        case O_SHIMMER: {
+          static const float hm[4] = {1.f, 2.f, 3.f, 4.f};
+          float w[4] = {1.f, yy, yy * 0.6f, yy * 0.8f};
+          float tA = 0.65f + 0.35f * sinLookup(ph[4]), tB = 0.65f + 0.35f * sinLookup(ph[5] + 0.3f);
+          ph[4] += 0.31f * kInvSR; if (ph[4] >= 1.f) ph[4] -= 1.f;
+          ph[5] += 0.43f * kInvSR; if (ph[5] >= 1.f) ph[5] -= 1.f;
+          s = 0;
+          for (int k = 0; k < 4; ++k) {
+            if (dt * hm[k] < 0.45f) s += sinLookup(ph[k]) * w[k] * ((k & 1) ? tB : tA);
+            ph[k] += dt * hm[k]; if (ph[k] >= 1.f) ph[k] -= 1.f;
+          }
+          s *= 0.45f;
+          break;
+        }
+        case O_WIND: {
+          s = f.bp(rng.bi()) * 1.8f;
+          break;
+        }
+        case O_TINES: {
+          float idx = 0.25f + yy * 2.2f * fenv;
+          float body = sinLookup(ph[0] + idx * 0.159f * sinLookup(ph[1]));
+          float tine = dt * 14.f < 0.4f ? sinLookup(ph[2]) * yy * fenv * fenv * 0.35f : 0.f;
+          ph[0] += dt; ph[1] += dt; ph[2] += dt * 14.f;
+          if (ph[0] >= 1.f) ph[0] -= 1.f;
+          if (ph[1] >= 1.f) ph[1] -= 1.f;
+          if (ph[2] >= 1.f) ph[2] -= 1.f;
+          s = (body + tine) * (0.45f + 0.55f * fenv);
+          break;
+        }
+        case O_CLAV: {
+          float pw = 0.08f + yy * 0.42f;
+          float t1 = ph[0] + pw; if (t1 >= 1.f) t1 -= 1.f;
+          float a = 2.f * ph[0] - 1.f - polyblep(ph[0], dt);
+          float b = 2.f * t1 - 1.f - polyblep(t1, dt);
+          ph[0] += dt; if (ph[0] >= 1.f) ph[0] -= 1.f;
+          s = f.lp((a - b) * 0.7f * p.drive) * (0.25f + 0.75f * fenv);
+          break;
+        }
+        case O_MALLET: {  // 1 : 4 : 10 partials (tuned bar); harder mallet = more upper partials, which die faster
+          float hard = 0.1f + yy * 0.7f, e2 = fenv * fenv, e3 = e2 * e2;
+          s = sinLookup(ph[0]) * (0.4f + 0.6f * fenv);
+          if (dt * 4.f < 0.45f) s += sinLookup(ph[1]) * hard * e2 * 0.6f;
+          if (dt * 10.f < 0.45f) s += sinLookup(ph[2]) * hard * e3 * 0.5f;
+          ph[0] += dt; ph[1] += dt * 4.f; ph[2] += dt * 10.f;
+          if (ph[0] >= 1.f) ph[0] -= 1.f;
+          ph[1] -= floorf(ph[1]); ph[2] -= floorf(ph[2]);
+          break;
+        }
+        case O_GAMELAN: {  // free-bar partials 1 : 2.76 : 5.40 : 8.93 and a slightly detuned twin (slow beating)
+          static const float r[5] = {1.f, 2.76f, 5.40f, 8.93f, 1.011f};
+          float b = 0.25f + 0.75f * yy, e2 = fenv * fenv, e3 = e2 * fenv;
+          float w[5] = {0.55f * (0.35f + 0.65f * fenv), 0.5f * b * e2, 0.35f * b * e3, 0.25f * b * e3, 0.38f * (0.35f + 0.65f * fenv)};
+          s = 0;
+          for (int k = 0; k < 5; ++k) {
+            if (dt * r[k] < 0.45f) s += sinLookup(ph[k]) * w[k];
+            ph[k] += dt * r[k]; ph[k] -= floorf(ph[k]);
+          }
+          break;
+        }
+        case O_BRASS: {
+          float db = dt * (1.f - 0.0243f * fenv);  // a quarter-tone scoop into the note
+          float d2 = db * 1.004f;
+          float a = 2.f * ph[0] - 1.f - polyblep(ph[0], db);
+          float b = 2.f * ph[1] - 1.f - polyblep(ph[1], d2);
+          ph[0] += db; if (ph[0] >= 1.f) ph[0] -= 1.f;
+          ph[1] += d2; if (ph[1] >= 1.f) ph[1] -= 1.f;
+          s = f.lp((a + b) * 0.5f * p.drive);
+          break;
+        }
+        case O_WHISPER: {
+          float a = 2.f * ph[0] - 1.f - polyblep(ph[0], dt);
+          ph[0] += dt; if (ph[0] >= 1.f) ph[0] -= 1.f;
+          float src = rng.bi() * 0.9f + a * 0.15f;
+          s = (f.bp(src) + f2.bp(src) * 0.6f + f3.bp(src) * 0.35f) * 0.5f;
+          break;
+        }
+        case O_CHOIR: {  // 3 detuned saws + 5 Hz vibrato through three vowel formants
+          float vb = 1.f + 0.003f * sinLookup(vib);
+          float a = 0;
+          for (int k = 0; k < 3; ++k) {
+            float dk = dt * vb * (1.f + (k - 1) * 0.005f);
+            a += 2.f * ph[k] - 1.f - polyblep(ph[k], dk);
+            ph[k] += dk; if (ph[k] >= 1.f) ph[k] -= 1.f;
+          }
+          float src = a * 0.33f + rng.bi() * 0.03f;
+          s = (f.bp(src) + f2.bp(src) * 0.7f + f3.bp(src) * 0.4f) * 0.8f;
+          break;
+        }
+        case O_LASER: {
+          float dive = 1.f + yy * 14.f * fenv * fenv;
+          float d2 = fminf(dt * dive, 0.45f);
+          s = f.lp(sinLookup(ph[0]) * 0.65f + (2.f * ph[0] - 1.f) * 0.35f);
+          ph[0] += d2; if (ph[0] >= 1.f) ph[0] -= 1.f;
+          break;
+        }
+        case O_BOOM: {
+          s = softclip(sinLookup(ph[0]) * 1.6f * p.drive * 0.55f) * fenv;
+          ph[0] += dt * (1.f + 3.5f * pe); ph[0] -= floorf(ph[0]);
+          break;
+        }
+        case O_TOM: {
+          float click = rng.bi() * pe * pe * 0.5f;
+          s = softclip((sinLookup(ph[0]) * fenv + 0.3f * sinLookup(ph[1]) * fenv * fenv + click) * 1.3f);
+          ph[0] += dt * (1.f + 1.2f * pe); ph[1] += dt * 1.59f * (1.f + 1.2f * pe);
+          ph[0] -= floorf(ph[0]); ph[1] -= floorf(ph[1]);
+          break;
+        }
+        case O_BITWAVE: {
+          int pcm = (int)(ph[0] * 256.f) & 255;
+          int k = 1 + (int)(yy * 14.9f);
+          int v = ((pcm * k) ^ (pcm >> 1) ^ ((pcm * (k + 3)) >> 4)) & 255;
+          s = (v - 128) * (1.f / 128.f) * 0.6f;
+          ph[0] += dt; if (ph[0] >= 1.f) ph[0] -= 1.f;
+          break;
+        }
+        case O_STEPTRI: {
+          float tri = 4.f * fabsf(ph[0] - 0.5f) - 1.f;
+          float lv = 3.f + yy * 13.f;
+          s = floorf(tri * lv + 0.5f) / lv * 0.8f;
+          ph[0] += dt; if (ph[0] >= 1.f) ph[0] -= 1.f;
           break;
         }
         case O_SAMPLE: s = renderSample(nn, c); break;
@@ -685,12 +894,24 @@ struct Engine::Impl {
   int scale = 0, key = 0, octaves = 2;
   float bpm = 120;
   float vol = 0.8f;
+  // output limiter state + counters (read by limiterReport())
+  static constexpr float kLimThr = 0.8f;
+  static constexpr float kMixTrim = 0.6f;  // the summed voices peak at 2..3.5 x full scale: trim before the limiter so it only rarely has to act
+#if defined(CW_HEADROOM_METER)
+  double sumSqOld = 0, sumSqNew = 0;
+#endif
+  float limEnv = 0, limG = 1.f, limRel = 0.9999305f;  // limRel = exp(-1 / (0.12 s * 32 kHz))
+  float preMax = 0, outMax = 0;
+  uint32_t overFs = 0, kneeSamples = 0, totalSamples = 0;
   float space = 0.5f;  // 0..1 tempo-delay feedback/return amount (0.5 = original behaviour)
 
   Performer live;
   Layer layers[kNumLayers];
   int recLayer = -1, recCount = 0;
   bool loopPlay = true;
+  // PARTY is prepared at boot but stays silent until the user does something (touch, pad, key, string,
+  // LOOP, GRID cell): the loop layers start then.
+  bool partyWait = false;
 
   // ---- PIANO / GUITAR ----
   KeyVoice keys[kNumKeyVoices];
@@ -757,8 +978,10 @@ struct Engine::Impl {
   float time = 0;
 
   // built-in default sample
-  int16_t* defSample = nullptr;
+  int16_t* defSample = nullptr;   // the buffer currently served as "the built-in sample"
   int defLen = 0;
+  int16_t* defBuf[2] = {nullptr, nullptr};  // two buffers: a new set is built in the idle one, then swapped in
+  int defIdx = 0, defPreset = 0;
 
   // ------------------------------------------------------------------------
   void init() {
@@ -774,7 +997,15 @@ struct Engine::Impl {
     gtrBody.set(210.f, 2.5f, kSR);
     setGtrTone(0);
     buildPartyGrid();
-    hist = (int16_t*)calloc(kHist, sizeof(int16_t));
+    // the FX history is written EVERY sample: keep it in internal RAM (a PSRAM write can stall for ms while the display push owns the bus)
+#ifndef CW_HIST_INTERNAL
+#define CW_HIST_INTERNAL 0
+#endif
+#if CW_HIST_INTERNAL
+    hist = (int16_t*)allocFast(kHist * sizeof(int16_t));
+#else
+    hist = (int16_t*)calloc(kHist, sizeof(int16_t));  // PSRAM (64 KB of internal RAM saved)
+#endif
     delayBuf = (int16_t*)allocFast(kDelayLen * sizeof(int16_t));
     fxDelay = (int16_t*)calloc(kFxDelayLen, sizeof(int16_t));
     stut = (int16_t*)calloc(kStut, sizeof(int16_t));
@@ -791,17 +1022,36 @@ struct Engine::Impl {
   }
 
   void makeDefaultSample() {
-    // 4 s @ 16 kHz "party kit" (vocal chops, chord stabs, brass hits, FX), synthesized
-    // here at boot so SAMPLE mode and the MIC kit are fun before anything is recorded.
+    // 4 s @ 16 kHz synthesized sample set (slot 0 = the PARTY kit: vocal chops, chord stabs, brass hits, FX),
+    // built here at boot so SAMPLE mode and the MIC kit are fun before anything is recorded. Other sets
+    // (SMP SET in the settings) are built only when selected.
     defLen = kDefaultSampleLen;
-#if defined(ESP_PLATFORM)
-    defSample = (int16_t*)heap_caps_calloc(defLen, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!defSample)
-#endif
-      defSample = (int16_t*)calloc(defLen, sizeof(int16_t));
-    if (!defSample) { defLen = 0; return; }
-    generateDefaultSample(defSample);
+    defBuf[0] = allocSampleBuf();
+    if (!defBuf[0]) { defLen = 0; return; }
+    defSample = defBuf[0];
+    defIdx = 0; defPreset = 0;
+    generateSamplePreset(0, defSample);
   }
+  static int16_t* allocSampleBuf() {
+    int16_t* p = nullptr;
+#if defined(ESP_PLATFORM)
+    p = (int16_t*)heap_caps_calloc(kDefaultSampleLen, sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#endif
+    if (!p) p = (int16_t*)calloc(kDefaultSampleLen, sizeof(int16_t));
+    return p;
+  }
+  // UI task: build set `p` into the idle buffer, swap it in, and let the audio task pick it up.
+  void setSamplePreset(int p) {
+    if (!defBuf[0] || p < 0 || p >= kNumSamplePresets || p == defPreset) return;
+    int ni = 1 - defIdx;
+    if (!defBuf[ni]) defBuf[ni] = allocSampleBuf();
+    if (!defBuf[ni]) { generateSamplePreset(p, defBuf[defIdx]); defPreset = p; return; }  // no RAM: rebuild in place
+    generateSamplePreset(p, defBuf[ni]);
+    defSample = defBuf[ni];
+    defIdx = ni; defPreset = p;
+    setSampleCmd();
+  }
+  void setSampleCmd();
 
   // Load the PARTY loop: layer 0 = house drums (DRUMKAOS gesture), layer 1 = bass riff.
   // Replaces every existing layer. Uses the current scale / key, so call after setScale.
@@ -812,7 +1062,8 @@ struct Engine::Impl {
   void seedParty() {
     recLayer = -1;
     for (auto& l : layers) { l.used = false; l.perf.v.noteOff(); l.perf.down = false; l.perf.latched = false; }
-    loopPlay = true;
+    loopPlay = false;
+    partyWait = true;
     // layer 0: four-on-the-floor. DRUMKAOS picks the groove from X: x=0.19 -> pattern 1
     // (kick on every beat, snare on 2 and 4, off-beat hats), last beat x=0.30 -> pattern 2 (open-hat lift).
     {
@@ -860,7 +1111,7 @@ struct Engine::Impl {
   void updateTempo() { ctx.stepSamples = kSR * 60.f / (bpm * 4.f); }
 
   float baseNote(const Performer& pf) const {
-    const SynthProg& p = kSynthProgs[pf.mode == 2 ? kNumSynthProgs - 1 : pf.prog];
+    const SynthProg& p = kSynthProgs[pf.mode == 2 ? kSampleSynthProg : pf.prog];
     return 48.f + key + 12.f * (pf.mode == 2 ? 0 : p.octave);
   }
   int degCount() const { return kScales[scale].n * octaves + 1; }
@@ -923,6 +1174,16 @@ struct Engine::Impl {
     if (!v) v = allocKey();
     v->on(note, vel, timbre, ++keySeq, kSR);
     v->src = src;
+    // CPU guard: every sounding voice costs a few table reads per sample. When more than kSoftVoices are active, the voices that are
+    // only ringing out (key already released) get a 10 ms release instead of their own, so fast playing never piles up release tails
+    // (device: a block that runs past 4 ms is an audible dropout).
+    int act = 0;
+    for (auto& k : keys) act += k.active ? 1 : 0;
+    if (act > kSoftVoices) {
+      const float fast = expf(-6.9f / (0.010f * kSR));
+      for (auto& k : keys)
+        if (k.active && !k.held && !k.sustained && &k != v && k.rel > fast) k.rel = fast;
+    }
     return v;
   }
   void keyRelease(int note) {
@@ -1272,7 +1533,7 @@ struct Engine::Impl {
         if (changed) {
           chordFor(pf, d);
           int osc = pf.v.sampleMode ? -1 : kSynthProgs[pf.prog].osc;
-          pf.v.noteOn(n, osc == O_PLUCK || osc == O_ACID || osc == O_FM, ctx);
+          pf.v.noteOn(n, osc >= 0 && isStruckOsc(osc), ctx);
         }
       } else if (pf.v.gate) {
         pf.v.noteOff();
@@ -1363,6 +1624,12 @@ struct Engine::Impl {
     uint32_t h = qHead.load(std::memory_order_acquire);
     while (t != h) {
       const Cmd& c = q[t];
+      if (partyWait) {
+        bool wake = (c.type == C_TOUCH && c.a != 0) || c.type == C_PAD || c.type == C_KEYON || c.type == C_GPLUCK ||
+                    c.type == C_GTOGGLE || c.type == C_GSCENE || c.type == C_GREC || (c.type == C_LOOP && c.a <= 1);
+        if (wake) { partyWait = false; loopPlay = true; if (c.type == C_LOOP && c.a == 1) { t = (t + 1) & (kQ - 1); continue; } }
+        else if (c.type == C_LOOP) partyWait = false;  // CLEAR: nothing left to wait for
+      }
       switch (c.type) {
         case C_MODE: mode = c.a; applyLiveProgram(); live.down = false; live.latched = false; live.v.noteOff(); break;
         case C_PROG:
@@ -1424,7 +1691,7 @@ struct Engine::Impl {
           }
           break;
         case C_SAMPLE: setSample((const int16_t*)c.p, c.a, c.b); break;
-        case C_VOL: vol = clampf(c.x, 0, 1.5f); break;
+        case C_VOL: vol = clampf(c.x, 0, 1.f); break;
         case C_SEED: seedParty(); break;
         case C_SPACE: space = clampf(c.x, 0, 1); break;
         case C_KEYON: keyStart(c.a, c.x, c.b, 0); break;
@@ -1561,8 +1828,10 @@ struct Engine::Impl {
     fxXs += (fxX - fxXs) * 0.2f;
     fxYs += (fxY - fxYs) * 0.2f;
     perfControl(live);
-    live.v.control(ctx, n);
-    for (auto& L : layers) if (L.used) L.perf.v.control(ctx, n);
+    // control-rate maths (exp / pow / tan per voice) only for voices that can make sound: a paused loop layer or an
+    // idle live voice costs nothing
+    if (!live.v.silent()) live.v.control(ctx, n);
+    for (auto& L : layers) if (L.used && !L.perf.v.silent()) L.perf.v.control(ctx, n);
     drumCutS += (drumCut - drumCutS) * 0.2f;
     bool drumKaosLive = live.isDrums() && live.active();
     float dc = drumKaosLive ? drumCutS : 20000.f;
@@ -1646,7 +1915,30 @@ struct Engine::Impl {
         float wet = fxType == FX_FILTER ? (fxXs < 0.5f ? fxF.lp(mix) : fxF.hp(mix)) : fxProcess(mix, stepS);
         mix = lerpf(mix, wet, fxMix);
       }
-      float o = softclip(mix * 1.1f) * vol;
+      // Output stage: a peak limiter (fast attack, 120 ms release, smoothed) that keeps the mix below ~0.8 full scale, then a soft knee
+      // that is exactly linear up to 0.7 and rounds off to 1.0. The old stage was softclip(mix * 1.1), which bends from 0.4 on and
+      // flattens every busy mix (loop layers + KAOS + FX return) into audible distortion.
+#if defined(CW_HEADROOM_METER)
+      { float oldo = softclip(mix * 1.1f); sumSqOld += (double)oldo * oldo; sumSqNew += 0; }
+#endif
+      mix *= kMixTrim;
+      float am = fabsf(mix);
+      if (am > preMax) preMax = am;
+      if (am > 1.f) ++overFs;
+      limEnv = am > limEnv ? am : limEnv * limRel;
+      float lg = limEnv > kLimThr ? kLimThr / limEnv : 1.f;
+      limG += (lg - limG) * (lg < limG ? 0.25f : 0.0015f);
+      float y = mix * limG, ay = fabsf(y);
+      if (ay > 0.7f) {
+        ++kneeSamples;
+        y = (y < 0.f ? -1.f : 1.f) * (0.7f + 0.3f * softclip((ay - 0.7f) * (1.f / 0.3f)));
+      }
+      ++totalSamples;
+      float o = y * vol;
+#if defined(CW_HEADROOM_METER)
+      sumSqNew += (double)(y / 1.f) * y;
+#endif
+      if (fabsf(o) > outMax) outMax = fabsf(o);
       out[i] = o;
       // meters
       level += (o * o - level) * 0.0008f;
@@ -1720,6 +2012,27 @@ void Engine::seqClear() { PUSH(C_SEQCLEAR, 0, 0, 0, 0, 0, nullptr); }
 void Engine::seqReset() { PUSH(C_SEQCLEAR, 1, 0, 0, 0, 0, nullptr); }
 void Engine::loopCmd(int cmd) { PUSH(C_LOOP, cmd, 0, 0, 0, 0, nullptr); }
 void Engine::setSample(const int16_t* d, int n, int sr) { PUSH(C_SAMPLE, n, sr, 0, 0, 0, d); }
+void Engine::Impl::setSampleCmd() { Cmd c_ = {C_SAMPLE, 0, 0, 0, 0, 0, nullptr}; push(c_); }
+void Engine::setSamplePreset(int p) { impl_->setSamplePreset(p); }
+int Engine::numSamplePresets() { return kNumSamplePresets; }
+const char* Engine::samplePresetName(int p) { return cw::samplePresetName(p < 0 || p >= kNumSamplePresets ? 0 : p); }
+#if defined(CW_HEADROOM_METER)
+double gRmsOld = 0, gRmsNew = 0;
+#endif
+namespace cw {}
+void Engine::limiterReport(float& maxPre, float& maxOut, float& overFsPct, float& kneePct) {
+  Impl& I = *impl_;
+  uint32_t n = I.totalSamples ? I.totalSamples : 1;
+  maxPre = I.preMax; maxOut = I.outMax;
+  overFsPct = 100.f * (float)I.overFs / (float)n;
+  kneePct = 100.f * (float)I.kneeSamples / (float)n;
+#if defined(CW_HEADROOM_METER)
+  gRmsOld = sqrt(I.sumSqOld / n); gRmsNew = sqrt(I.sumSqNew / n); I.sumSqOld = I.sumSqNew = 0;
+#endif
+  I.preMax = I.outMax = 0; I.overFs = I.kneeSamples = I.totalSamples = 0;
+}
+int Engine::keyVoicesActive() const { int n = 0; for (auto& k : impl_->keys) n += k.active ? 1 : 0; return n; }
+int Engine::samplePresetIndex() const { return impl_->defPreset; }
 void Engine::setMasterVolume(float v) { PUSH(C_VOL, 0, 0, 0, v, 0, nullptr); }
 void Engine::seedPartyLoop() { PUSH(C_SEED, 0, 0, 0, 0, 0, nullptr); }
 void Engine::setSpace(float s) { PUSH(C_SPACE, 0, 0, 0, s, 0, nullptr); }

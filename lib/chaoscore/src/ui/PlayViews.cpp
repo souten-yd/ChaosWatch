@@ -12,9 +12,13 @@ namespace {
 
 inline int I(float v) { return (int)lroundf(v); }
 void rrect(Gfx& g, float x, float y, float w, float h, int r, Col c) { g.fillRoundRect(I(x), I(y), I(w), I(h), r, c); }
+Col gBg = 0;  // the screen colour the caller already painted (an inner fill of this colour is skipped)
+// Frame + fill with ONE area fill and a 2 px outline (the old version filled the whole rect twice).
 void rframe(Gfx& g, float x, float y, float w, float h, int r, Col c, Col inner) {
-  rrect(g, x, y, w, h, r, c);
-  if (w > 4 && h > 4) rrect(g, x + 1.5f, y + 1.5f, w - 3, h - 3, r > 1 ? r - 1 : r, inner);
+  int ix = I(x), iy = I(y), iw = I(w), ih = I(h);
+  if (iw > 4 && ih > 4 && inner != gBg) g.fillRoundRect(ix + 1, iy + 1, iw - 2, ih - 2, r > 1 ? r - 1 : r, inner);
+  g.drawRoundRect(ix, iy, iw, ih, r, c);
+  if (iw > 4 && ih > 4) g.drawRoundRect(ix + 1, iy + 1, iw - 2, ih - 2, r > 1 ? r - 1 : r, c);
 }
 const char* const kTrackNames[5] = {"DRUMS", "BASS", "CHORD", "MELODY", "SAMPLE"};
 const char kSceneLetter[4][2] = {"A", "B", "C", "D"};
@@ -30,21 +34,20 @@ void piano(const Frame& f, const PlayPal& p) {
   // two rows of keys; whites first, blacks over them
   for (int pass = 0; pass < 2; ++pass) {
     for (int semi = 0; semi < kPianoKeys; ++semi) {
+      if (!layout::pianoKeyExists(semi, m.pianoSize)) continue;
       bool black = layout::pianoIsBlack(semi);
       if (black != (pass == 1)) continue;
       int x, y, w, h;
-      layout::pianoKeyRect(semi, x, y, w, h);
+      layout::pianoKeyRect(semi, x, y, w, h, m.pianoSize);
       float lit = m.keyLit[semi] * (1.f / 255.f);
       if (f.stepped) lit = lit > 0.5f ? 1.f : (lit > 0.15f ? 0.5f : 0.f);
       Col base = black ? p.keyB : p.keyW;
       Col glow = m.keyRole[semi] == 2 ? p.trk[3] : p.trk[0];
       Col c = mix(base, glow, lit);
       if (black) {
-        rrect(g, (float)x, (float)y, (float)w, (float)h, 5, p.bg);
-        rrect(g, x + 1.f, (float)y, w - 2.f, h - 1.f, 4, c);
+        rframe(g, (float)x, (float)y, (float)w, (float)h - 1.f, 5, p.bg, c);
       } else {
-        rrect(g, x + 1.f, (float)y, w - 2.f, (float)h, 6, mix(p.line, c, 0.0f));
-        rrect(g, x + 2.f, (float)y, w - 4.f, h - 2.f, 5, c);
+        rframe(g, x + 1.f, (float)y, w - 2.f, (float)h - 1.f, 6, p.line, c);
       }
       // scale hint dots + the key root
       if (m.keyRole[semi] >= 1 && lit < 0.4f) {
@@ -185,8 +188,7 @@ void grid(const Frame& f, const PlayPal& p) {
       if (st == 2 || st == 4) {  // playing (queued stop: blinks)
         bool dimmed = st == 4 && f.blink(250);
         Col fill = dimmed ? mix(p.panel, tc, 0.35f) : mix(mix(p.panel, tc, 0.62f), tc, pulse * 0.6f);
-        rrect(g, x, y, w, h, 8, tc);
-        rrect(g, x + 2.f, y + 2.f, w - 4.f, h - 4.f, 7, fill);
+        rframe(g, x, y, w, h, 8, tc, fill);
         gl = p.inkOnTrack ? p.bg : p.hot;
         // bar progress along the bottom
         rectf(g, x + 6.f, y + h - 7.f, (w - 12.f) * m.barPos, 3, p.hot);
@@ -211,8 +213,11 @@ void grid(const Frame& f, const PlayPal& p) {
 
 }  // namespace
 
+// The caller has already filled the screen with p.bg (every theme does at the top of its renderer);
+// filling again cost a second full 434 KB write into PSRAM per frame.
 void renderPlay(const Frame& f, const PlayPal& p) {
-  f.g.fillScreen(p.bg);
+  gBg = p.bg;
+  SectionScope secPlay_(f.g, SEC_PLAY);
   circ(f.g, CX, CY, 198, p.line);
   switch (f.m.mode) {
     case Mode::PIANO: piano(f, p); break;

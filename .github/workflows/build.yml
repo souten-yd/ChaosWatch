@@ -43,9 +43,6 @@ jobs:
           pip install "https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.2.0.post1.zip"
           pio --version
 
-      - name: Build
-        run: pio run -e m5stack-stopwatch
-
       - name: Build (launcher)
         run: |
           VER="${GITHUB_REF_NAME#v}"
@@ -58,6 +55,11 @@ jobs:
           printf '{"id":"chaoswatch","version":"%s","size":%s,"sha256":"%s"}\n' "$VER" "$SIZE" "$SHA" > release/manifest.json
           cat release/manifest.json
           test "$SIZE" -le 3145728
+
+      # Built after the launcher env: building the launcher env with PLATFORMIO_BUILD_FLAGS removed this env's .bin on the
+      # runner (Size report: "cannot access .pio/build/m5stack-stopwatch/*.bin", 2026-12-05).
+      - name: Build
+        run: pio run -e m5stack-stopwatch
 
       - name: Size report
         run: |

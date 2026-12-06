@@ -96,6 +96,7 @@ struct KeyVoice {
     if (!active) return;
     const float inv = 1.f / sr;
     const float dt = f * inv;
+    const float trem = 1.f + 0.06f * sinLookup(t * 6.1f);  // tiny rotary tremolo, once per chunk (<= 1 ms steps)
     for (int i = 0; i < n; ++i) {
       // amp attack ramp (just enough to avoid a click)
       att += (1.f - att) * 0.25f;  // 0.12 ms time constant: the key sounds on its first samples
@@ -127,14 +128,20 @@ struct KeyVoice {
           break;
         }
         case KT_ORGAN: {
-          static const float hm[6] = {0.5f, 1.f, 2.f, 3.f, 4.f, 6.f};
-          static const float w[6] = {0.55f, 0.9f, 0.6f, 0.4f, 0.3f, 0.18f};
-          s = 0;
-          for (int k = 0; k < 6; ++k) { s += sinLookup(ph[k]) * w[k]; ph[k] += dt * hm[k]; }
-          s *= 1.f + 0.06f * sinLookup(t * 6.1f);  // tiny rotary tremolo
-          s += rng.bi() * 0.5f * click * click;
+          // 6 drawbars (16' 8' 4' 2-2/3' 2' 1-3/5' as 0.5 1 2 3 4 6 x f), all phase locked: only the 0.5 x phase is
+          // accumulated and the other five sines come from angle identities (2 table reads instead of 6).
+          float a = ph[0];
+          float sh = sinLookup(a), ch = sinLookup(a + 0.25f);
+          float s1 = 2.f * sh * ch, c1 = 1.f - 2.f * sh * sh;                  // sin / cos of the fundamental
+          float s2 = 2.f * s1 * c1, c2 = 1.f - 2.f * s1 * s1;                  // 2 x
+          float s3 = s1 * (3.f - 4.f * s1 * s1), c3 = c1 * (4.f * c1 * c1 - 3.f);  // 3 x
+          float s4 = 2.f * s2 * c2, s6 = 2.f * s3 * c3;
+          s = 0.40f * sh + 0.90f * s1 + 0.55f * s2 + 0.35f * s3 + 0.25f * s4 + 0.14f * s6;
+          ph[0] += dt * 0.5f;
+          s *= trem;
+          if (click > 0.02f) s += rng.bi() * 0.18f * click * click;
           env *= held || sustained ? 1.f : rel;
-          g = 0.17f;
+          g = 0.15f;
           break;
         }
         case KT_STAB: {
