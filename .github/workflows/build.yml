@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   firmware:
-    name: Firmware (PlatformIO, m5stack-stopwatch)
+    name: Firmware (PlatformIO, m5stack-stopwatch・ランチャー用 StopWatch / CoreS3)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,18 +43,11 @@ jobs:
           pip install "https://github.com/pioarduino/platformio-core/archive/refs/tags/v6.2.0.post1.zip"
           pio --version
 
-      - name: Build (launcher)
+      - name: Build (launcher: StopWatch・CoreS3)
         run: |
           VER="${GITHUB_REF_NAME#v}"
           if [ "${GITHUB_REF_TYPE}" != "tag" ]; then VER="0.0.0-${GITHUB_SHA::7}"; fi
-          PLATFORMIO_BUILD_FLAGS="-DCW_VERSION=\\\"${VER}\\\"" pio run -e m5stack-stopwatch-launcher
-          mkdir -p release
-          cp .pio/build/m5stack-stopwatch-launcher/firmware.bin release/chaoswatch-launcher.bin
-          SIZE=$(stat -c %s release/chaoswatch-launcher.bin)
-          SHA=$(sha256sum release/chaoswatch-launcher.bin | cut -d' ' -f1)
-          printf '{"id":"chaoswatch","version":"%s","size":%s,"sha256":"%s"}\n' "$VER" "$SIZE" "$SHA" > release/manifest.json
-          cat release/manifest.json
-          test "$SIZE" -le 3145728
+          tools/make_release.sh "$VER"
 
       # Built after the launcher env: building the launcher env with PLATFORMIO_BUILD_FLAGS removed this env's .bin on the
       # runner (Size report: "cannot access .pio/build/m5stack-stopwatch/*.bin", 2026-12-05).
@@ -90,6 +83,7 @@ jobs:
         with:
           files: |
             release/chaoswatch-launcher.bin
+            release/chaoswatch-cores3-launcher.bin
             release/manifest.json
 
   host:

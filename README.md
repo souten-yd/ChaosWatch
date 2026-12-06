@@ -130,7 +130,8 @@ pio run -e m5stack-stopwatch -t upload      # PlatformIO
 - env `m5stack-stopwatch-launcher`（区画表 `partitions/launcher_16MB.csv`・`-DCW_LAUNCHER=1`）でビルドします。単体で書き込む従来の `m5stack-stopwatch` は変わりません。
 - **この env から `-t upload` しないでください**（`boot_app0` を 0xe000 へ書き nvs を壊します）。
 - 起動の最初に `launcher::begin("chaoswatch", 版)`、30 秒動くと `launcher::confirm()` を呼びます。電源キーのリセットでランチャーへ戻ります。
-- `v*` のタグを打つと CI が GitHub Release へ `chaoswatch-launcher.bin` と `manifest.json`（`id`・`version`・`size`・`sha256`）を出します。ControlDeck がこれを取り込みます。
+- CoreS3 のランチャー（0x10000 の工場の面）向けは env `m5stack-cores3-launcher`（同じく `-t upload` しない）。
+- `v*` のタグを打つと CI（`tools/make_release.sh`）が GitHub Release へ `chaoswatch-launcher.bin`（StopWatch）・`chaoswatch-cores3-launcher.bin`（CoreS3）・`manifest.json` を出します。manifest の上の段（`id`・`version`・`size`・`sha256`・`file`）は StopWatch 用、`boards` に機種ごとの `file`・`size`・`sha256`。ControlDeck がこれを機種ごとに照合して取り込み、繋いだ機種の版だけをランチャーへ配ります。
 
 ## Host simulator
 
