@@ -136,6 +136,7 @@ class App {
   bool seedLoop_ = true;   // PARTY loop is (re)loaded at boot
   int armedItem_ = -1;     // menu item waiting for a confirming second tap
   uint32_t armedMs_ = 0;
+  uint32_t meterSlot_ = 0xFFFFFFFFu;  // CALM views: the 66 ms slot in which level / spectrum were last copied to the model
   int menuItems_[kMaxMenuItems];  // menu row -> item id (LAUNCHER row only exists on the launcher)
   char menuVals_[kMaxMenuItems][12];
   uint32_t nowMs_ = 0;

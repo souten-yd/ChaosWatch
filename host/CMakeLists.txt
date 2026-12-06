@@ -67,6 +67,9 @@ target_link_libraries(tile_demo chaoscore)
 add_executable(headroom_demo headroom_demo.cpp)
 target_link_libraries(headroom_demo chaoscore)
 
+add_executable(tile_budget tile_budget.cpp)
+target_link_libraries(tile_budget chaoscore)
+
 add_executable(perf_demo perf_demo.cpp)
 target_link_libraries(perf_demo chaoscore)
 
@@ -93,6 +96,7 @@ add_test(NAME plays_hit COMMAND plays_hit)
 add_test(NAME plays_fx_budget COMMAND plays_fx stats)
 add_test(NAME headroom COMMAND headroom_demo)
 add_test(NAME tile_cache COMMAND tile_demo)
+add_test(NAME tile_budget COMMAND tile_budget)
 add_test(NAME organ_quality COMMAND organ_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME sound_library COMMAND library_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME features COMMAND features_demo)

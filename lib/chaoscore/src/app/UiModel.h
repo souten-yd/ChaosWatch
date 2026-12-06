@@ -63,6 +63,9 @@ constexpr int kTrailLen = 24;      // recent touch points (newest first)
 constexpr int kPianoKeys = 24;     // 2 octaves drawn on the face
 constexpr int kNumChips = 8;       // GUITAR chord chips
 constexpr int kGridRows = 5, kGridCols = 4;
+// CALM views (KAOS / SAMPLE / PADS in smooth motion): the decorative clock and the audio meters (level, spectrum) advance in steps of
+// this many ms (15 Hz; the meters at half that). Frames in between repeat the previous drawing calls and cost nothing (see ui::Frame, TileGfx).
+constexpr uint32_t kUiCalmMs = 66;
 constexpr int kStepRows = 6;        // STEP: pitch rows (centre = low)
 constexpr int kHarpStrings = 12;    // HARP
 constexpr int kKalKeys = 11;        // KALIMBA tines
