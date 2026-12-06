@@ -82,6 +82,10 @@ class Engine {
   // Output-stage meters since the last call (then reset): highest |mix| before the limiter, highest output, % of samples whose mix
   // exceeded full scale, % of samples that reached the soft knee. For [stat] and the host headroom test.
   void limiterReport(float& maxPre, float& maxOut, float& overFsPct, float& kneePct);
+  // Load shedding (audio task only, between two render() calls): 0 = full sound, 1 = GRID tails end sooner and ringing PIANO / GRID voices
+  // are cut earlier, 2 = also GRID chords are root + fifth and no new bell while 3 GRID voices sound. LoadGovernor picks the level.
+  void setShed(int level);
+  int shedLevel() const;
   int keyVoicesActive() const;  // PIANO / GRID voices still sounding (tests: nothing may hang)
   static int numSamplePresets();
   static const char* samplePresetName(int preset);
