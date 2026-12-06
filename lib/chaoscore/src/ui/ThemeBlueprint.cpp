@@ -78,7 +78,7 @@ void bezel(const Frame& f, bool dimAll) {
       wline(g, a.x, a.y, b.x, b.y, on ? 2 : 1, col);
     }
     if (on) {  // section hatching at both ends, marching slowly
-      float march = f.stepped ? 0 : fract(f.sec * 0.8f) * 2.5f;
+      float march = f.stepped ? 0 : fract(f.secS * 0.8f) * 2.5f;
       for (int k = -1; k <= 1; k += 2)
         for (float a = 13.5f + march; a < 28.f; a += 2.5f) {
           V2 p0 = polar(211, c + k * a), p1 = polar(228, c + k * (a + 1.6f));
@@ -155,7 +155,7 @@ void trace(const Frame& f) {
   dashLine(g, CX - 196, CY, CX + 196, CY, 12, 4, 0, DIM);  // centre line
   float cyc = m.note >= 0 ? 2.f + (m.note % 12) * 0.35f : 1.5f;
   float amp = 8 + 30 * f.level;
-  float ph = rotq(f, f.sec * 300.f);
+  float ph = f.calm ? floorf(f.sec * 10.f) * 30.f : rotq(f, f.sec * 300.f);  // CALM: 10 steps per second
   float px = CX - 190, py = CY;
   const int N = 56;
   for (int i = 0; i <= N; ++i) {
@@ -220,7 +220,7 @@ void gear(Gfx& g, float x, float y, float r, int teeth, float rot, Col c) {
 void gears(const Frame& f, float x, float y) {
   const UiModel& m = f.m;
   // big gear: one turn per bar; small gear meshes at 12:8
-  float turn = m.playing ? (m.step + (f.stepped ? 0 : fract(m.beatPhase * 4))) * 22.5f : 0;
+  float turn = m.playing ? (m.step + ((f.stepped || f.calm) ? 0 : fract(m.beatPhase * 4))) * 22.5f : 0;  // CALM: the gears tick with the step
   gear(f.g, x, y, 26, 12, turn, WHT);
   gear(f.g, x + 44, y - 26, 16, 8, -turn * 1.5f + 22.5f, CYN);
 }
@@ -260,8 +260,12 @@ void crosshair(const Frame& f) {
   Col c = m.fxActive ? RED : YEL;
   float dy = y - CY, dx = x - CX;
   float hw = sqrtf(fmaxf(0.f, 198.f * 198.f - dy * dy)), hh = sqrtf(fmaxf(0.f, 198.f * 198.f - dx * dx));
-  dashLine(g, CX - hw, y, CX + hw, y, 6, 4, f.stepped ? 0 : f.sec * 30.f, c);
-  dashLine(g, x, CY - hh, x, CY + hh, 6, 4, f.stepped ? 0 : f.sec * 30.f, c);
+  // CALM: the graticule lines stop 140 px from the finger (a full-width line that follows the finger redraws a whole row / column of tiles on every frame)
+  float lx0 = CX - hw, lx1 = CX + hw, ly0 = CY - hh, ly1 = CY + hh;
+  if (f.calm) { lx0 = fmaxf(lx0, x - 140.f); lx1 = fminf(lx1, x + 140.f); ly0 = fmaxf(ly0, y - 140.f); ly1 = fminf(ly1, y + 140.f); }
+  const float dph = f.stepped ? 0 : f.secS * 30.f;  // marching dashes: 5 steps per second in CALM views
+  dashLine(g, lx0, y, lx1, y, 6, 4, dph, c);
+  dashLine(g, x, ly0, x, ly1, 6, 4, dph, c);
   char buf[16];
   int xv = (int)(clamp01(m.fxActive ? m.fxX : m.tx) * 100), yv = (int)((1 - clamp01(m.fxActive ? m.fxY : m.ty)) * 100);
   snprintf(buf, sizeof(buf), "X.%02d", xv > 99 ? 99 : xv);
@@ -275,7 +279,7 @@ void crosshair(const Frame& f) {
   circ(g, x, y, r, c); circ(g, x, y, r + 1, c);
   circ(g, x, y, 4, c);
   // compass arc sweeping around the point
-  float sw = rotq(f, f.sec * 200.f);
+  float sw = f.calm ? floorf(f.sec * 10.f) * 20.f : rotq(f, f.sec * 200.f);
   arcLine(g, x, y, r + 8, sw, sw + 100, WHT, 1);
   // note balloon on a leader
   float bx = x + (x < CX + 60 ? 44.f : -44.f), by = y + (y > CY - 40 ? -40.f : 40.f);
@@ -287,12 +291,11 @@ void crosshair(const Frame& f) {
   pixText(g, bx, by - 7, nn, 2, WHT, 0);
 }
 
-void loopArc(const Frame& f) {
+void loopRing(const Frame& f) {
   Gfx& g = f.g; const UiModel& m = f.m;
   if (!m.loopPlay && !m.loopRec) return;
   Col c = m.loopRec ? RED : WHT;
-  float a1 = -90 + 360 * f.q(clamp01(m.loopPos), 16);
-  arcLine(g, CX, CY, 190, -90, a1, c, 1);
+  float a1 = loopArc(f, 190, m.loopPos, c, 1);
   V2 h = polar(190, a1);
   arrowHead(g, h.x, h.y, a1 + 90, 10, c);
   char buf[12];
@@ -564,7 +567,7 @@ void renderBlueprint(const Frame& f) {
       robot(f, 124, 306);
       gears(f, 316, 318);
       titleBlock(f);
-      loopArc(f);
+      loopRing(f);
       fmtInt((int)(m.bpm + 0.5f), 3, false, bpm);
       infoTable(f, "BPM", bpm, "NOTE", noteName(m.note, nn));
       crosshair(f);

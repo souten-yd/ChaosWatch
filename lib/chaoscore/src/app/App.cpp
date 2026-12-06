@@ -30,7 +30,9 @@ constexpr float kMaxRecSeconds = 6.f;
 constexpr uint32_t kSettingsMagicV1 = 0xC0DE0102;  // before presets existed
 constexpr uint32_t kSettingsMagicV2 = 0xC0DE0103;  // presets
 constexpr uint32_t kSettingsMagicV3 = 0xC0DE0104;  // + play modes
-constexpr uint32_t kSettingsMagic = 0xC0DE0105;    // + piano size, sample preset
+constexpr uint32_t kSettingsMagicV4 = 0xC0DE0105;  // + piano size, sample preset
+constexpr uint32_t kSettingsMagicV6 = 0xC0DE0106;  // + STEP / HARP / KALIMBA, STEP pattern of 8 rows (still read: rows are mapped to 6)
+constexpr uint32_t kSettingsMagic = 0xC0DE0107;    // STEP pattern of 6 rows (same layout as V6)
 constexpr uint32_t kConfirmMs = 3000;
 enum Preset { PRESET_PARTY = 0, PRESET_EMPTY = 1 };
 const char* const kPresetNames[] = {"PARTY", "EMPTY"};
@@ -46,6 +48,8 @@ const char* const kPianoNames[] = {"E.PIANO", "GRAND", "ORGAN"};
 const char* const kChordModeNames[] = {"OFF", "TRIAD", "7TH"};
 const char* const kToneNames[] = {"STEEL", "NYLON", "ELEC"};
 const char* const kPianoSzNames[] = {"BIG", "FULL", "HUGE"};
+const char* const kKalNames[] = {"KALIMBA", "MARIMBA"};
+const char* const kChordRoman[4] = {"I", "IV", "V", "VI"};
 const char* const kSpeedNames[] = {"SLOW", "MID", "FAST"};
 constexpr int kStrumMs[3] = {20, 10, 4};
 constexpr int kChordCount[3] = {1, 3, 4};
@@ -61,13 +65,13 @@ const char* const kMotionNames[] = {"SMOOTH", "STEPPED"};
 enum MenuItem {
   MI_HELP, MI_THEME, MI_MOTION, MI_SCALE, MI_KEY, MI_OCT, MI_BPM, MI_FX, MI_TILT, MI_VOL,
   MI_TAPSND,                     // haptic buzz on touch (audible as a beep) - OFF by default
-  MI_PIANO, MI_GUITAR, MI_GRID,  // which of the play modes the blue key cycles through
+  MI_PIANO, MI_GUITAR, MI_GRID, MI_STEP, MI_HARP, MI_KALIMBA,  // which of the play modes the blue key cycles through
   MI_PIANOSZ,                    // piano keys: BIG (default) / FULL
   MI_SMPSET,                     // synthesized sample set
   MI_PRESET, MI_DELSMPL, MI_DELLOOP, MI_GRIDRST, MI_RESET, MI_LAUNCH, MI_COUNT
 };
 const char* const kMenuLabels[MI_COUNT] = {"HELP", "THEME", "MOTION", "SCALE", "KEY", "OCTAVE", "BPM", "FX", "TILT", "VOLUME",
-                                           "TAP SND", "PIANO", "GUITAR", "GRID", "PIANO SZ", "SMP SET",
+                                           "TAP SND", "PIANO", "GUITAR", "GRID", "STEP", "HARP", "KALIMBA", "PIANO SZ", "SMP SET",
                                            "PRESET", "DEL SMPL", "DEL LOOP", "GRID RST", "RESET", "LAUNCHER"};
 
 // Saved blob (NVS "chaoswatch"/"cfg"). V1 is the original layout; V2 only appends fields,
@@ -102,6 +106,15 @@ struct Settings4 {
   uint8_t samplePreset;  // synthesized sample set 0..kNumSamplePresets-1
   uint8_t rsv[2];
 };
+// V5 = V4 + STEP pattern, HARP and KALIMBA settings (append-only; magic = kSettingsMagic).
+struct Settings5 {
+  Settings4 v4;
+  uint8_t stepRow[kNumSteps];  // 0 = rest, 1..8 = pitch row + 1
+  uint8_t stepLen;             // 16 / 8
+  uint8_t harpOct, harpChord, harpChordMode, harpSus;
+  uint8_t kalOct, kalTimbre, kalChord, kalSus;
+  uint8_t rsv[2];
+};
 
 
 // ---- HELP pages (one per mode + the settings menu). 22 characters per line at most: the round face
@@ -126,6 +139,9 @@ const HelpPage kHelp[] = {
   {"PIANO", {"TOUCH  PLAY KEYS", "EDGE OCT+ CHD SUS OCT-", "YEL TAP  NEXT TIMBRE", "YEL HOLD+DRAG  FX", "BLU TAP  NEXT MODE", "BLU HOLD  REC SAMPLE", "YEL+BLU  SETTINGS"}, 7},
   {"GUITAR", {"TOUCH  L CHORD R STRUM", "EDGE MUTE PM CAPO SPD", "YEL TAP  NEXT TONE", "YEL HOLD+DRAG  FX", "BLU TAP  NEXT MODE", "BLU HOLD  REC SAMPLE", "YEL+BLU  SETTINGS"}, 7},
   {"GRID", {"TOUCH  LAUNCH CLIPS", "EDGE REC STOP CLR AUTO", "YEL TAP  NEXT SOUND", "YEL HOLD+DRAG  FX", "BLU TAP  NEXT MODE", "BLU HOLD  REC SAMPLE", "YEL+BLU  SETTINGS"}, 7},
+  {"STEP", {"TOUCH  SET OR CLEAR", "IN LOW  OUT HIGH", "EDGE PLAY CLR LEN RND", "YEL TAP  NEXT SOUND", "BLU TAP  NEXT MODE", "YEL HOLD+DRAG  FX", "YEL+BLU  SETTINGS"}, 7},
+  {"HARP", {"TOUCH  PLUCK STRINGS", "SWIPE  GLISSANDO", "EDGE OCT+ CHD SUS OCT-", "YEL TAP  SCALE / CHORD", "BLU TAP  NEXT MODE", "YEL HOLD+DRAG  FX", "YEL+BLU  SETTINGS"}, 7},
+  {"KALIMBA", {"TOUCH  PLAY TINES", "TWO FINGERS OK", "EDGE OCT+ CHD SUS OCT-", "YEL TAP  NEXT SOUND", "BLU TAP  NEXT MODE", "YEL HOLD+DRAG  FX", "YEL+BLU  SETTINGS"}, 7},
   {"SETTINGS", {"YEL TAP  NEXT ROW", "BLU TAP  CHANGE / RUN", "TWICE  SURE? ASKS AGAIN", "TOUCH ROW  SELECT + RUN", "TOUCH OUTSIDE  CLOSE", "YEL+BLU  CLOSE", "HELP  YEL NEXT BLU BACK"}, 7},
 };
 #endif
@@ -200,6 +216,9 @@ void App::pushToEngine(bool seed) {
   e_->gtrSetTone(gtrTone_);
   e_->gridAuto(gridAuto_);
   e_->setHold(gHold);
+#ifndef CW_UI_CORES3  // no STEP screen on the CoreS3 yet
+  stepSend();
+#endif
   if (seed) e_->seedPartyLoop();  // after scale/kit so the bass follows the key
 }
 
@@ -303,11 +322,27 @@ static const App::ModeDesc kModes[(int)Mode::COUNT] = {
   {"PIANO", 0, {"OCT+", "CHORD", "SUS", "OCT-"}, &App::touchPiano, &App::ringPiano, &App::yellowPiano, nullptr, &App::leavePiano, &App::updPiano},
   {"GUITAR", 0, {"MUTE", "PM", "CAPO", "SPEED"}, &App::touchGuitar, &App::ringGuitar, &App::yellowGuitar, nullptr, &App::leaveGuitar, &App::updGuitar},
   {"GRID", 0, {"REC", "STOP", "CLEAR", "AUTO"}, &App::touchGrid, &App::ringGrid, &App::yellowXY, nullptr, &App::leaveGrid, &App::updGrid},
+#ifdef CW_UI_CORES3  // STEP / HARP / KALIMBA have no CoreS3 screen yet: never entered (modeEnabled / setMode), the rows only keep the table whole
+  {"STEP", 0, {"LOOP", "ARP", "HOLD", "CLEAR"}, &App::touchXY, &App::ringXY, &App::yellowXY, nullptr, nullptr, &App::updXY},
+  {"HARP", 0, {"LOOP", "ARP", "HOLD", "CLEAR"}, &App::touchXY, &App::ringXY, &App::yellowXY, nullptr, nullptr, &App::updXY},
+  {"KALIMBA", 0, {"LOOP", "ARP", "HOLD", "CLEAR"}, &App::touchXY, &App::ringXY, &App::yellowXY, nullptr, nullptr, &App::updXY},
+#else
+  {"STEP", 0, {"PLAY", "CLEAR", "LEN", "RANDOM"}, &App::touchStep, &App::ringStep, &App::yellowStep, nullptr, &App::leaveFingers, &App::updStep},
+  {"HARP", 0, {"OCT+", "CHORD", "SUS", "OCT-"}, &App::touchHarp, &App::ringHarp, &App::yellowHarp, nullptr, &App::leaveFingers, &App::updHarp},
+  {"KALIMBA", 0, {"OCT+", "CHORD", "SUS", "OCT-"}, &App::touchKal, &App::ringKal, &App::yellowKal, nullptr, &App::leaveFingers, &App::updKal},
+#endif
 };
 const App::ModeDesc& App::desc(Mode md) const { return kModes[(int)md < (int)Mode::COUNT ? (int)md : 0]; }
+#ifdef CW_UI_CORES3
+bool App::modeEnabled(int md) const { return md < (int)Mode::STEP && (md < 3 || ((modeMask_ >> md) & 1)); }  // STEP / HARP / KALIMBA: no CoreS3 screen yet
+#else
 bool App::modeEnabled(int md) const { return md < 3 || ((modeMask_ >> md) & 1); }
+#endif
 
 void App::setMode(Mode md) {
+#ifdef CW_UI_CORES3
+  if (!modeEnabled((int)md) && (int)md >= (int)Mode::STEP) md = Mode::KAOS;  // a mode the CoreS3 cannot show: back to KAOS
+#endif
   if (md == m_.mode) return;
   const ModeDesc& old = desc(m_.mode);
   if (old.leave) (this->*old.leave)();
@@ -564,8 +599,9 @@ void App::menuTap(int row, int d) {
     case MI_TAPSND: tapSnd_ = !tapSnd_; if (tapSnd_) p_->vibrate(30, 160); break;
     case MI_PIANOSZ: pianoSz_ = (pianoSz_ + d + lay::kPianoSizes) % lay::kPianoSizes; pianoStop(); e_->keysAllOff(); break;
     case MI_SMPSET: setSamplePreset(samplePreset_ + d); break;
-    case MI_PIANO: case MI_GUITAR: case MI_GRID: {
-      int md = item == MI_PIANO ? (int)Mode::PIANO : (item == MI_GUITAR ? (int)Mode::GUITAR : (int)Mode::GRID);
+    case MI_PIANO: case MI_GUITAR: case MI_GRID: case MI_STEP: case MI_HARP: case MI_KALIMBA: {
+      int md = item == MI_PIANO ? (int)Mode::PIANO : item == MI_GUITAR ? (int)Mode::GUITAR : item == MI_GRID ? (int)Mode::GRID
+             : item == MI_STEP ? (int)Mode::STEP : item == MI_HARP ? (int)Mode::HARP : (int)Mode::KALIMBA;
       modeMask_ ^= (uint16_t)(1u << md);
       if (!modeEnabled((int)m_.mode)) setMode(Mode::KAOS);
       break;
@@ -638,7 +674,8 @@ void App::rebuildMenu() {
   for (int it = 0; it < MI_COUNT; ++it) {
     if (it == MI_LAUNCH && !p_->canReturnToLauncher()) continue;
 #ifdef CW_UI_CORES3  // one skin set and no motion style; no motor; HOME shows every mode, so there is nothing to switch off
-    if (it == MI_MOTION || it == MI_TAPSND || it == MI_PIANO || it == MI_GUITAR || it == MI_GRID) continue;
+    if (it == MI_MOTION || it == MI_TAPSND || it == MI_PIANO || it == MI_GUITAR || it == MI_GRID ||
+        it == MI_STEP || it == MI_HARP || it == MI_KALIMBA) continue;
 #endif
     char* v = menuVals_[n];
     bool armed = it == armedItem_;
@@ -657,6 +694,9 @@ void App::rebuildMenu() {
       case MI_PIANO: snprintf(v, 12, "%s", modeEnabled((int)Mode::PIANO) ? "ON" : "OFF"); break;
       case MI_GUITAR: snprintf(v, 12, "%s", modeEnabled((int)Mode::GUITAR) ? "ON" : "OFF"); break;
       case MI_GRID: snprintf(v, 12, "%s", modeEnabled((int)Mode::GRID) ? "ON" : "OFF"); break;
+      case MI_STEP: snprintf(v, 12, "%s", modeEnabled((int)Mode::STEP) ? "ON" : "OFF"); break;
+      case MI_HARP: snprintf(v, 12, "%s", modeEnabled((int)Mode::HARP) ? "ON" : "OFF"); break;
+      case MI_KALIMBA: snprintf(v, 12, "%s", modeEnabled((int)Mode::KALIMBA) ? "ON" : "OFF"); break;
       case MI_PIANOSZ: snprintf(v, 12, "%s", kPianoSzNames[pianoSz_]); break;
       case MI_SMPSET: snprintf(v, 12, "%s", Engine::samplePresetName(samplePreset_)); break;
       case MI_PRESET:
@@ -721,7 +761,8 @@ void App::toast(const char* t) {
 }
 
 void App::saveSettings() {
-  Settings4 s4{};
+  Settings5 s5{};
+  Settings4& s4 = s5.v4;
   Settings3& s3 = s4.v3;
   Settings& s = s3.v2;
   s.magic = kSettingsMagic;
@@ -739,15 +780,22 @@ void App::saveSettings() {
   s3.tapSound = tapSnd_ ? 1 : 0;
   s4.pianoFull = (uint8_t)pianoSz_;
   s4.samplePreset = (uint8_t)samplePreset_;
-  p_->saveSettings(&s4, sizeof s4);
+  memcpy(s5.stepRow, stepRow_, sizeof stepRow_);
+  s5.stepLen = (uint8_t)stepLen_;
+  s5.harpOct = (uint8_t)harpOct_; s5.harpChord = (uint8_t)harpChord_; s5.harpChordMode = harpChordMode_ ? 1 : 0; s5.harpSus = harpSus_ ? 1 : 0;
+  s5.kalOct = (uint8_t)kalOct_; s5.kalTimbre = (uint8_t)kalTimbre_; s5.kalChord = (uint8_t)kalChord_; s5.kalSus = kalSus_ ? 1 : 0;
+  dirty_ = false;
+  p_->saveSettings(&s5, sizeof s5);
 }
 
 bool App::loadSettings() {
-  alignas(4) uint8_t buf[sizeof(Settings4)] = {};
+  alignas(4) uint8_t buf[sizeof(Settings5)] = {};
   int n = p_->loadSettings(buf, (int)sizeof buf);
   const SettingsV1& s = *(const SettingsV1*)buf;  // common prefix of V1 .. V4
   bool v1 = n == (int)sizeof(SettingsV1) && s.magic == kSettingsMagicV1;
-  bool v4 = n == (int)sizeof(Settings4) && s.magic == kSettingsMagic;
+  bool v6 = n == (int)sizeof(Settings5) && s.magic == kSettingsMagicV6;  // the 8-row STEP pattern
+  bool v5 = (n == (int)sizeof(Settings5) && s.magic == kSettingsMagic) || v6;
+  bool v4 = (n == (int)sizeof(Settings4) && s.magic == kSettingsMagicV4) || v5;
   bool v3 = (n == (int)sizeof(Settings3) && s.magic == kSettingsMagicV3) || v4;
   bool v2 = (n == (int)sizeof(Settings) && s.magic == kSettingsMagicV2) || v3;
   if (!v1 && !v2) return false;
@@ -767,7 +815,7 @@ bool App::loadSettings() {
     seedLoop_ = s2.seedLoop != 0;
     if (v3) {
       const Settings3& s3 = *(const Settings3*)buf;
-      modeMask_ = (uint16_t)(s3.modeMask | 0x7);
+      modeMask_ = (uint16_t)(s3.modeMask | 0x7 | (v5 ? 0 : 0x1C0));  // an older blob does not know STEP / HARP / KALIMBA: they start ON
       pianoTimbre_ = s3.pianoTimbre % kNumPianoTimbres;
       pianoOct_ = s3.pianoOct > 3 ? 1 : s3.pianoOct;
       chordMode_ = s3.chordMode % 3;
@@ -780,6 +828,23 @@ bool App::loadSettings() {
         const Settings4& s4 = *(const Settings4*)buf;
         pianoSz_ = s4.pianoFull < lay::kPianoSizes ? s4.pianoFull : lay::kPianoBig;
         samplePreset_ = s4.samplePreset % Engine::numSamplePresets();
+        if (v5) {
+          const Settings5& s5 = *(const Settings5*)buf;
+          for (int i = 0; i < kNumSteps; ++i) {
+            int r = s5.stepRow[i];
+            if (v6) r = r > 8 ? 0 : (r ? 1 + ((r - 1) * 10 + 7) / 14 : 0);  // old row 0..7 -> 0..5, rounded: the contour is kept
+            stepRow_[i] = r > kStepRows ? 0 : (uint8_t)r;
+          }
+          stepLen_ = s5.stepLen == 8 ? 8 : 16;
+          harpOct_ = s5.harpOct > 2 ? 1 : s5.harpOct;
+          harpChord_ = s5.harpChord % 4;
+          harpChordMode_ = s5.harpChordMode != 0;
+          harpSus_ = s5.harpSus != 0;
+          kalOct_ = s5.kalOct > 2 ? 1 : s5.kalOct;
+          kalTimbre_ = s5.kalTimbre % 2;
+          kalChord_ = s5.kalChord % 3;
+          kalSus_ = s5.kalSus != 0;
+        }
       }
     }
   } else {  // saved by an older firmware: keep the user's own settings, add the PARTY loop
@@ -817,6 +882,9 @@ void App::update(uint32_t nowMs) {
     toast("MIC ERR");
   }
 
+  // a STEP pattern / HARP / KALIMBA setting changed: save it once the edits have paused (one NVS write per burst)
+  if (dirty_ && nowMs - dirtyMs_ > 1500) saveSettings();
+
   // pending menu confirmation times out
   if (armedItem_ >= 0 && nowMs - armedMs_ >= kConfirmMs) {
     armedItem_ = -1;
@@ -826,8 +894,16 @@ void App::update(uint32_t nowMs) {
   // engine meters
   EngineMeters em;
   e_->meters(em);
-  m_.level = em.level;
-  for (int b = 0; b < 8; ++b) m_.spectrum[b] = em.spectrum[b];
+  {  // CALM views show the meters at 7.5 Hz: level / spectrum change on every frame (loud music) and would redraw the whole spectrum ring and figure each time
+    const bool calmView = m_.motion == Motion::SMOOTH && m_.overlay == Overlay::NONE &&
+                          (m_.mode == Mode::KAOS || m_.mode == Mode::SAMPLE || m_.mode == Mode::PADS);
+    const uint32_t slot = nowMs / (2 * kUiCalmMs);  // 7.5 Hz
+    if (!calmView || slot != meterSlot_) {
+      meterSlot_ = calmView ? slot : 0xFFFFFFFFu;
+      m_.level = em.level;
+      for (int b = 0; b < 8; ++b) m_.spectrum[b] = em.spectrum[b];
+    }
+  }
   m_.step = em.step;
   m_.bar = em.bar;
   m_.beatPhase = em.beatPhase;
@@ -1178,6 +1254,316 @@ void App::updGrid(const EngineMeters&) {
   m_.ringActive[3] = gridAuto_;
   if (gv_.recPhase != 0) { m_.ringLabel[0] = "CANCEL"; }
 }
+
+#ifndef CW_UI_CORES3  // STEP / HARP / KALIMBA have no CoreS3 screen yet (they are not offered there)
+// ================================================================ STEP / HARP / KALIMBA
+// All three read the fingers themselves (two fingers are fine): pf_[] follows the touch points by id, each with its position in the
+// previous frame, so a handler sees "new finger" and "moved from .. to ..".
+void App::trackFingers() {
+  bool seen[2] = {false, false};
+  for (int i = 0; i < nPts_; ++i) {
+    const TouchPt& pt = pts_[i];
+    int slot = -1;
+    for (int k = 0; k < 2; ++k) if (pf_[k].on && pf_[k].id == pt.id) slot = k;
+    if (slot < 0) {
+      float dx = (float)(pt.x - layout::kCX), dy = (float)(pt.y - layout::kCY);
+      if (dx * dx + dy * dy >= (float)(layout::kRingInner * layout::kRingInner)) continue;  // starts on the bezel: not ours
+      for (int k = 0; k < 2; ++k) if (!pf_[k].on) { slot = k; break; }
+      if (slot < 0) continue;
+      PFinger& f = pf_[slot];
+      f.on = true; f.id = pt.id; f.nw = true;
+      f.x = f.ox = (float)pt.x; f.y = f.oy = (float)pt.y;
+    } else {
+      PFinger& f = pf_[slot];
+      f.nw = false; f.ox = f.x; f.oy = f.y; f.x = (float)pt.x; f.y = (float)pt.y;
+    }
+    pf_[slot].live = true;
+    seen[slot] = true;
+  }
+  for (int k = 0; k < 2; ++k) if (pf_[k].on && !seen[k]) { pf_[k].on = false; pf_[k].live = false; }
+}
+void App::leaveFingers() { pf_[0] = PFinger(); pf_[1] = PFinger(); }
+
+// ---------------------------------------------------------------- STEP
+void App::stepSend() {
+  for (int i = 0; i < kNumSteps; ++i) e_->stepSet(i, stepRow_[i]);
+  e_->stepLen(stepLen_);
+}
+bool App::stepToggle(int step, int row) {
+  if (step < 0 || step >= stepLen_ || row < 0 || row >= kStepRows) return false;
+  int cur = stepRow_[step] - 1;  // -1 = rest
+  // a step holds ONE note. Touching a step that has a note erases it when the touch lands on it or one row beside it (a finger is
+  // wider than a 20 px row), otherwise the note moves to the touched row.
+  if (cur >= 0 && (row - cur == 0 || row - cur == 1 || row - cur == -1)) {
+    stepRow_[step] = 0;
+    stepEraseMs_ = nowMs_ ? nowMs_ : 1; stepErasePos_ = (uint8_t)step; stepEraseRow_ = (uint8_t)cur;
+  } else { stepRow_[step] = (uint8_t)(row + 1); e_->stepNote(row, 0.85f); stepEditMs_[step] = nowMs_ ? nowMs_ : 1; }
+  e_->stepSet(step, stepRow_[step]);
+  markDirty();
+  return stepRow_[step] != 0;
+}
+void App::stepRandom() {
+  int row = 3;
+  for (int i = 0; i < stepLen_; ++i) {
+    rnd_ = rnd_ * 1664525u + 1013904223u;
+    bool on = ((rnd_ >> 24) % 100) < 62 || (i % 4 == 0 && ((rnd_ >> 16) & 3) != 0);
+    if (!on) { stepRow_[i] = 0; continue; }
+    rnd_ = rnd_ * 1664525u + 1013904223u;
+    int move = (int)((rnd_ >> 24) % 5) - 2;  // a walk through the scale: neighbours are likelier than leaps
+    row += move;
+    if (row < 0) row = 1;
+    if (row > kStepRows - 1) row = kStepRows - 2;
+    stepRow_[i] = (uint8_t)(row + 1);
+  }
+  stepSend();
+  markDirty();
+}
+void App::touchStep(const TouchEv&) {
+  trackFingers();
+  for (int k = 0; k < 2; ++k) {
+    PFinger& f = pf_[k];
+    if (!f.on || !f.live) continue;
+    int st, row;
+    bool inCell = layout::stepCellAt((int)f.x, (int)f.y, st, row);
+    if (!f.nw) {
+      // a row is narrower than a finger: after placing a note the same finger can slide up / down inside the sector to put it on the
+      // right row (it sounds again on every change)
+      if (f.placed >= 0 && inCell && st == f.placed && stepRow_[st] != row + 1) {
+        stepRow_[st] = (uint8_t)(row + 1);
+        e_->stepSet(st, stepRow_[st]);
+        e_->stepNote(row, 0.85f);
+        stepEditMs_[st] = nowMs_ ? nowMs_ : 1;
+        markDirty();
+      }
+      continue;
+    }
+    f.nw = false;
+    f.placed = -1;
+    if (!inCell) continue;
+    if (st >= stepLen_) { toast("OUT OF LEN"); continue; }
+    if (stepToggle(st, row)) f.placed = st;
+    buzz(6, 100);
+  }
+}
+void App::ringStep(int idx) {
+  switch (idx) {
+    case 0: stepPlay_ = !stepPlay_; e_->stepPlay(stepPlay_); toast(stepPlay_ ? "PLAY" : "STOP"); break;
+    case 1: memset(stepRow_, 0, sizeof stepRow_); stepSend(); markDirty(); toast("CLEAR"); break;
+    case 2: stepLen_ = stepLen_ == 16 ? 8 : 16; e_->stepLen(stepLen_); markDirty(); toast(stepLen_ == 16 ? "16 STEPS" : "8 STEPS"); break;
+    case 3: stepRandom(); toast("RANDOM"); break;
+  }
+}
+void App::yellowStep() {  // the KAOS program (shared with KAOS / GRID recording), then a short audition of it
+  yellowXY();
+  e_->stepNote(3, 0.9f);
+}
+void App::updStep(const EngineMeters& em) {
+  m_.program = programIdx_[0];
+  m_.programName = Engine::programName(0, programIdx_[0]);
+  memcpy(m_.stepRow, stepRow_, sizeof stepRow_);
+  m_.stepLen = stepLen_;
+  m_.stepPlaying = stepPlay_;
+  m_.stepPos = em.step % stepLen_;
+  // effects: when the hand moved on / started a lap (seen here, once per frame: exact enough for a picture)
+  if (!stepPlay_) { stepSeen_ = -1; stepHitMs_ = stepLapMs_ = stepPlayMs_ = 0; }
+  else if (m_.stepPos != stepSeen_) {
+    if (stepSeen_ < 0) stepPlayMs_ = nowMs_ ? nowMs_ : 1;
+    stepSeen_ = m_.stepPos;
+    stepHitMs_ = nowMs_ ? nowMs_ : 1;
+    if (m_.stepPos == 0) stepLapMs_ = stepHitMs_;
+  }
+  m_.stepHitMs = stepHitMs_; m_.stepLapMs = stepLapMs_; m_.stepPlayMs = stepPlayMs_;
+  memcpy(m_.stepEditMs, stepEditMs_, sizeof stepEditMs_);
+  m_.stepEraseMs = stepEraseMs_; m_.stepErasePos = stepErasePos_; m_.stepEraseRow = stepEraseRow_;
+  m_.ringLabel[0] = stepPlay_ ? "STOP" : "PLAY";
+  m_.ringActive[0] = stepPlay_;
+  m_.ringActive[2] = stepLen_ == 8;
+}
+
+// ---------------------------------------------------------------- HARP
+// 12 strings. SCALE: the notes of the scale from the key upwards; CHORD: only the tones of the chord (I IV V VI of the key),
+// repeated over the octaves - every string you can touch is in tune with the chord.
+void App::harpRebuild() {
+  uint16_t mask = Engine::scaleMask(scaleIdx_);
+  bool minorKey = (mask & (1u << 3)) && !(mask & (1u << 4));
+  int base = 36 + 12 * harpOct_ + key_;
+  int n = 0;
+  if (!harpChordMode_) {
+    for (int o = 0; n < kHarpStrings && o < 6; ++o)
+      for (int pc = 0; pc < 12 && n < kHarpStrings; ++pc)
+        if ((mask >> pc) & 1) {
+          int nn = base + 12 * o + pc;
+          harpNote_[n] = (uint8_t)(nn > 100 ? nn - 12 : nn);
+          harpRole_[n] = pc == 0 ? 2 : 0;
+          ++n;
+        }
+    snprintf(harpChordBuf_, sizeof harpChordBuf_, "SCALE %s", Engine::noteName(key_));
+  } else {
+    static const int rootMaj[4] = {0, 5, 7, 9}, rootMin[4] = {0, 5, 7, 8};
+    int rpc = (minorKey ? rootMin : rootMaj)[harpChord_];
+    int out[4];
+    Engine::chordNotes(scaleIdx_, base + rpc, key_, 3, out);
+    int shift = 0;
+    while (out[2] + 12 * (kHarpStrings / 3 - 1) + shift > 100) shift -= 12;  // keep the top string playable (high roots at OCT+ use the octave below)
+    for (int i = 0; i < kHarpStrings; ++i) {
+      int nn = out[i % 3] + 12 * (i / 3) + shift;
+      harpNote_[i] = (uint8_t)nn;
+      harpRole_[i] = (i % 3 == 0) ? 2 : 1;
+    }
+    snprintf(harpChordBuf_, sizeof harpChordBuf_, "%s  %s", kChordRoman[harpChord_], Engine::noteName(key_ + rpc));
+  }
+}
+void App::harpPluckString(int s, float vel, int delayMs, float y) {
+  if (s < 0 || s >= kHarpStrings) return;
+  if (harpPluckMs_[s] && nowMs_ - harpPluckMs_[s] < 90) return;  // a finger resting on a string never re-fires it
+  harpPluckMs_[s] = harpHitMs_[s] = nowMs_ ? nowMs_ : 1;
+  harpVel_[s] = (uint8_t)(fminf(1.f, fmaxf(0.f, vel)) * 255.f);
+  harpHitY_[s] = (uint8_t)(fminf(466.f, fmaxf(0.f, y)) * 0.5f);
+  e_->harpPluck(s, harpNote_[s], vel, delayMs, harpSus_);
+}
+void App::touchHarp(const TouchEv&) {
+  trackFingers();
+  for (int k = 0; k < 2; ++k) {
+    PFinger& f = pf_[k];
+    if (!f.on || !f.live) continue;
+    if (f.nw) {
+      f.nw = false;
+      int s = layout::harpStringAt((int)f.x, (int)f.y);
+      if (s >= 0) { harpPluckString(s, 0.8f, 0, f.y); buzz(5, 80); }
+      continue;
+    }
+    // glissando: every string whose x lies between the previous and the current finger position, in the order crossed
+    float x0 = f.ox, x1 = f.x;
+    if (fabsf(x1 - x0) < 0.5f) continue;
+    bool right = x1 > x0;
+    float vel = 0.55f + fminf(0.4f, fabsf(x1 - x0) / 90.f);
+    int cnt = 0;
+    for (int i = 0; i < kHarpStrings; ++i) {
+      int s = right ? i : kHarpStrings - 1 - i;
+      float xs = layout::harpStringX(s);
+      bool crossed = right ? (x0 < xs && x1 >= xs) : (x0 > xs && x1 <= xs);
+      if (!crossed) continue;
+      float yy = f.oy + (f.y - f.oy) * ((xs - x0) / (x1 - x0));
+      float ya, yb;
+      layout::harpStringExtent(s, ya, yb);
+      if (yy < ya - 18.f || yy > yb + 18.f) continue;
+      harpPluckString(s, vel, cnt++ * 5, yy);
+    }
+    if (cnt) buzz(4, 70);
+  }
+}
+void App::ringHarp(int idx) {
+  switch (idx) {
+    case 0: if (harpOct_ < 2) ++harpOct_; harpRebuild(); markDirty(); toast("OCT UP"); break;
+    case 1:  // CHORD: from the scale harp to the chord harp on I, then I -> IV -> V -> VI -> I ...
+      if (!harpChordMode_) harpChordMode_ = true; else harpChord_ = (harpChord_ + 1) % 4;
+      harpRebuild(); markDirty(); toast(kChordRoman[harpChord_]);
+      break;
+    case 2: harpSus_ = !harpSus_; markDirty(); toast(harpSus_ ? "SUSTAIN" : "SUS OFF"); break;
+    case 3: if (harpOct_ > 0) --harpOct_; harpRebuild(); markDirty(); toast("OCT DOWN"); break;
+  }
+}
+void App::yellowHarp() {  // SCALE <-> CHORD HARP
+  harpChordMode_ = !harpChordMode_;
+  harpRebuild();
+  markDirty();
+  toast(harpChordMode_ ? "CHORD HARP" : "SCALE");
+}
+void App::updHarp(const EngineMeters&) {
+  harpRebuild();
+  m_.program = harpChordMode_ ? 1 : 0;
+  m_.programName = harpChordMode_ ? "CHORD" : "SCALE";
+  m_.harpChordName = harpChordBuf_;
+  m_.harpChordMode = harpChordMode_;
+  m_.harpSus = harpSus_;
+  m_.harpOct = harpOct_;
+  for (int i = 0; i < kHarpStrings; ++i) {
+    m_.harpNote[i] = harpNote_[i];
+    m_.harpRole[i] = harpRole_[i];
+    uint32_t age = harpHitMs_[i] ? nowMs_ - harpHitMs_[i] : 100000u;
+    m_.harpLit[i] = age < 900u ? (uint8_t)(255 - age * 255 / 900u) : 0;
+    m_.harpHitMs[i] = harpHitMs_[i]; m_.harpVel[i] = harpVel_[i]; m_.harpHitY[i] = harpHitY_[i];
+  }
+  m_.ringActive[1] = harpChordMode_;
+  m_.ringActive[2] = harpSus_;
+}
+
+// ---------------------------------------------------------------- KALIMBA
+// 11 tines (the middle one is the lowest, the others go up alternately to the right and left): scale tones from the key.
+// Yellow = KALIMBA (steel tine) <-> MARIMBA (wooden bar). CHORD = OFF / TRIAD / 7TH like PIANO.
+void App::kalNotes(uint8_t out[kKalKeys]) {
+  uint16_t mask = Engine::scaleMask(scaleIdx_);
+  int base = 48 + 12 * kalOct_ + key_;
+  int n = 0;
+  for (int o = 0; n < kKalKeys && o < 6; ++o)
+    for (int pc = 0; pc < 12 && n < kKalKeys; ++pc)
+      if ((mask >> pc) & 1) { int nn = base + 12 * o + pc; out[n++] = (uint8_t)(nn > 100 ? nn - 12 : nn); }
+}
+void App::kalPluck(int rank, float vel) {
+  if (rank < 0 || rank >= kKalKeys) return;
+  uint8_t notes[kKalKeys];
+  kalNotes(notes);
+  int out[4];
+  int n = Engine::chordNotes(scaleIdx_, notes[rank], key_, kChordCount[kalChord_], out);
+  int timbre = kalTimbre_ == 0 ? 6 : 5;  // KT_KALIMBA / KT_MARIMBA
+  for (int i = 0; i < n; ++i) {
+    int nn = out[i] > 105 ? out[i] - 12 : out[i];
+    e_->keyOn(nn, i == 0 ? vel : vel * 0.8f, timbre, kalSus_);
+    // picture only: a chord tone that has a tine of its own lights that tine too
+    for (int r = 0; i > 0 && r < kKalKeys; ++r)
+      if (r != rank && notes[r] == out[i]) { kalHitMs_[r] = nowMs_ ? nowMs_ : 1; kalVel_[r] = (uint8_t)(vel * 0.8f * 255.f); kalPart_[r] = 1; }
+  }
+  kalHitMs_[rank] = nowMs_ ? nowMs_ : 1;
+  kalVel_[rank] = (uint8_t)(fminf(1.f, vel) * 255.f); kalPart_[rank] = 0;
+}
+void App::touchKal(const TouchEv&) {
+  trackFingers();
+  for (int k = 0; k < 2; ++k) {
+    PFinger& f = pf_[k];
+    if (!f.on || !f.nw) continue;
+    f.nw = false;
+    int rank = layout::kalimbaKeyAt((int)f.x, (int)f.y);
+    if (rank < 0) continue;
+    int x, y, w, h;
+    layout::kalimbaKeyRect(rank, x, y, w, h);
+    float v = 0.95f - 0.4f * fminf(1.f, fmaxf(0.f, ((float)f.y - (float)y) / (float)h));  // nearer the tip = harder
+    kalPluck(rank, v);
+    buzz(5, 80);
+  }
+}
+void App::ringKal(int idx) {
+  switch (idx) {
+    case 0: if (kalOct_ < 2) ++kalOct_; markDirty(); toast("OCT UP"); break;
+    case 1: kalChord_ = (kalChord_ + 1) % 3; markDirty(); toast(kChordModeNames[kalChord_]); break;
+    case 2: kalSus_ = !kalSus_; markDirty(); toast(kalSus_ ? "SUSTAIN" : "SUS OFF"); break;
+    case 3: if (kalOct_ > 0) --kalOct_; markDirty(); toast("OCT DOWN"); break;
+  }
+}
+void App::yellowKal() {
+  kalTimbre_ = 1 - kalTimbre_;
+  markDirty();
+  toast(kKalNames[kalTimbre_]);
+}
+void App::updKal(const EngineMeters&) {
+  m_.program = kalTimbre_;
+  m_.programName = kKalNames[kalTimbre_];
+  m_.kalOct = kalOct_;
+  m_.kalSus = kalSus_;
+  m_.sustainOn = kalSus_;
+  m_.chordModeName = kChordModeNames[kalChord_];
+  kalNotes(m_.kalNote);
+  uint16_t mask = Engine::scaleMask(scaleIdx_);
+  (void)mask;
+  for (int r = 0; r < kKalKeys; ++r) {
+    m_.kalRole[r] = ((((int)m_.kalNote[r] - key_) % 12 + 12) % 12) == 0 ? 2 : 0;
+    uint32_t age = kalHitMs_[r] ? nowMs_ - kalHitMs_[r] : 100000u;
+    m_.kalLit[r] = age < 600u ? (uint8_t)(255 - age * 255 / 600u) : 0;
+    m_.kalHitMs[r] = kalHitMs_[r]; m_.kalVel[r] = kalVel_[r]; m_.kalPart[r] = kalPart_[r];
+  }
+  m_.ringActive[1] = kalChord_ != 0;
+  m_.ringActive[2] = kalSus_;
+}
+#endif  // !CW_UI_CORES3
 
 #ifdef CW_UI_CORES3
 #include "app/App_cores3.inc"  // the CoreS3 on-screen controls (top bar, rail, HOME, SETUP, HELP): part of this file on purpose

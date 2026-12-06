@@ -226,6 +226,18 @@ void loop() {
         Serial.printf("[out] pre-limiter peak %.2f, mix over full scale %.2f %%, soft knee %.2f %%, output peak %.3f (full scale 1.000), speaker master %u\n",
                       pre, overPct, kneePct, outMax, (unsigned)kSpeakerMasterVolume);
       }
+      {
+        // audio speed: blocks made in this window / blocks that real time needs (32000 / 128 = 250 per second). Below ~100 % the music
+        // runs slower than the clock (render() is behind); over4ms counts the blocks that took longer than their own 4 ms.
+        static uint32_t lastStatMs = 0;
+        uint32_t span = lastStatMs ? now - lastStatMs : 0;
+        lastStatMs = now;
+        cwhal::AudioHal::Window w = g_audio.takeWindow();
+        uint32_t want = (uint32_t)((uint64_t)span * cw::kSampleRate / cw::kBlock / 1000);
+        Serial.printf("[audio] speed %lu %% (%lu of %lu blocks in %lu ms) over4ms %lu avgRender %lu us shed %d keys %d\n",
+                      want ? (unsigned long)(100ull * w.blocks / want) : 0ul, (unsigned long)w.blocks, (unsigned long)want,
+                      (unsigned long)span, (unsigned long)w.overBudget, (unsigned long)w.avgRenderUs, w.shed, g_engine.keyVoicesActive());
+      }
       g_maxFrameUs = 0;
       g_audio.resetMaxRender();
     }

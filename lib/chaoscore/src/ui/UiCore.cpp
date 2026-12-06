@@ -123,6 +123,18 @@ void arcLine(Gfx& g, float cx, float cy, float r, float a0, float a1, Col c, flo
   }
 }
 
+float loopArc(const Frame& f, float r, float pos, Col c, float w) {
+  pos = clamp01(pos);
+  if (!f.calm) {
+    float a1 = -90 + 360 * f.q(pos, 16);
+    arcLine(f.g, CX, CY, r, -90, a1, c, w);
+    return a1;
+  }
+  float end = 360.f * floorf(pos * 36.f) * (1.f / 36.f);
+  for (float a = 0; a < end; a += 30.f) arcLine(f.g, CX, CY, r, -90 + a, -90 + fminf(a + 30.f, end), c, w);
+  return -90 + end;
+}
+
 void dashRing(Gfx& g, float cx, float cy, float r, float dashDeg, float gapDeg, float phase, Col c, float w) {
   float period = dashDeg + gapDeg;
   if (period < 0.5f) return;
@@ -177,19 +189,27 @@ void arrowHead(Gfx& g, float x, float y, float dirDeg, float len, Col c) {
 // --------------------------------------------------------------- frame ctx
 Frame::Frame(Gfx& g_, const UiModel& m_) : g(g_), m(m_) {
   stepped = m.motion == Motion::STEPPED;
-  t = stepped ? (m.nowMs / 125u) * 125u : m.nowMs;
+  const uint32_t tRaw = stepped ? (m.nowMs / 125u) * 125u : m.nowMs;
+  // CALM (KAOS / SAMPLE / PADS, smooth motion): the decorative animation clock and the audio-driven values (beat, level, spectrum)
+  // advance in 66 ms steps (15 Hz) and in coarse levels instead of every frame. Every frame that repeats the previous one's drawing
+  // calls costs nothing (TileGfx redraws only what changed), so this halves the redrawn area of the full-screen animations at 30 fps
+  // while the finger-driven parts (touch point, trail, pad hit flashes) still move every frame. Other modes and overlays are untouched.
+  calm = !stepped && m.overlay == Overlay::NONE && (m.mode == Mode::KAOS || m.mode == Mode::SAMPLE || m.mode == Mode::PADS);
+  t = calm ? (tRaw / kUiCalmMs) * kUiCalmMs : tRaw;
   sec = (float)(t % 3600000u) * 0.001f;
+  secS = calm ? (float)(((tRaw / 200u) * 200u) % 3600000u) * 0.001f : sec;
   tick = (int)(t / 125u);
   beat = clamp01(m.beatPhase);
   if (stepped) beat = floorf(beat * 4.f) * 0.25f;
+  else if (calm) beat = floorf(beat * 8.f) * 0.125f;
   float k = 1.f - beat;
   kick = m.playing ? k * k * k : 0.f;
-  level = q(clamp01(m.level), 8);
+  level = calm ? floorf(clamp01(m.level) * 16.f + 0.5f) * (1.f / 16.f) : q(clamp01(m.level), 8);
   tx = snap(m.tx * layout::kW);
   ty = snap(m.ty * layout::kH);
   toast = -1;
-  if (m.toast && m.toast[0] && t >= m.toastMs && t - m.toastMs < 900u) toast = (float)(t - m.toastMs) / 900.f;
-  else if (m.toast && m.toast[0] && t < m.toastMs && m.nowMs >= m.toastMs && m.nowMs - m.toastMs < 900u) toast = 0;
+  if (m.toast && m.toast[0] && tRaw >= m.toastMs && tRaw - m.toastMs < 900u) toast = (float)(tRaw - m.toastMs) / 900.f;
+  else if (m.toast && m.toast[0] && tRaw < m.toastMs && m.nowMs >= m.toastMs && m.nowMs - m.toastMs < 900u) toast = 0;
 }
 float Frame::q(float v, int levels) const {
   if (!stepped) return v;
@@ -207,9 +227,10 @@ bool Frame::trail(int i, float& x, float& y, float& life) const {
   if (stepped) life = life > 0.66f ? 1.f : (life > 0.33f ? 0.6f : 0.3f);
   return true;
 }
-float Frame::spec(int band) const { return q(clamp01(m.spectrum[band & 7]), 6); }
+float Frame::spec(int band) const { return calm ? floorf(clamp01(m.spectrum[band & 7]) * 5.f + 0.5f) * 0.2f : q(clamp01(m.spectrum[band & 7]), 6); }
 float Frame::flash(int pad) const {
   float f = m.padFlash[pad & 15] * (1.f / 255.f);
+  if (calm) return floorf(f * 6.f + 0.5f) * (1.f / 6.f);  // a decaying flash changes colour in 6 steps, not on every frame
   if (stepped) f = f > 0.55f ? 1.f : (f > 0.2f ? 0.5f : 0.f);
   return f;
 }
@@ -233,6 +254,9 @@ const char* modeName(Mode m) {
     case Mode::PIANO: return "PIANO";
     case Mode::GUITAR: return "GUITAR";
     case Mode::GRID: return "GRID";
+    case Mode::STEP: return "STEP";
+    case Mode::HARP: return "HARP";
+    case Mode::KALIMBA: return "KALIMBA";
     default: return "";
   }
 }

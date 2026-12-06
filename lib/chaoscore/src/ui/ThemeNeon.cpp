@@ -42,7 +42,12 @@ float ntextW(const char* s, float w) {
   SegFont f; f.w = w; f.gap = w * 0.38f;
   return segWidth(f, s);
 }
-inline float rotq(const Frame& f, float deg) { return f.stepped ? floorf(deg / 15.f) * 15.f : deg; }
+// Rotation angle: STEPPED = 15 degree steps; CALM (KAOS / SAMPLE / PADS) = `calmStep` degree steps. A slowly turning ring that
+// moves a fraction of a pixel per frame changes every pixel of its tiles every frame; stepping it redraws it only when it moves.
+inline float rotq(const Frame& f, float deg, float calmStep = 0.f) {
+  if (f.stepped) return floorf(deg / 15.f) * 15.f;
+  return (f.calm && calmStep > 0.f) ? floorf(deg / calmStep) * calmStep : deg;
+}
 
 // ------------------------------------------------------------------ bezel
 void bezel(const Frame& f, bool dimAll) {
@@ -54,7 +59,7 @@ void bezel(const Frame& f, bool dimAll) {
     bool on = m.ringActive[i] && !dimAll && lab[0];
     Col col = dimAll ? DEEP2 : kBtn[i];
     if (on) {
-      float pulse = f.stepped ? (f.kick > 0.4f ? 1.f : 0.7f) : 0.7f + 0.3f * f.kick;
+      float pulse = (f.stepped || f.calm) ? (f.kick > 0.4f ? 1.f : 0.7f) : 0.7f + 0.3f * f.kick;
       arcFill(g, CX, CY, 209, 230, c - 29, c + 29, dimc(col, 0.42f * pulse));
       arcLine(g, CX, CY, 230.5f, c - 29, c + 29, col, 3);
       arcLine(g, CX, CY, 208.5f, c - 29, c + 29, col, 3);
@@ -91,27 +96,29 @@ void bezel(const Frame& f, bool dimAll) {
 void scopeBg(const Frame& f, bool spokes) {
   SectionScope secBg_(f.g, SEC_BG);
   Gfx& g = f.g; const UiModel& m = f.m;
-  float rot = rotq(f, f.sec * 9.f);
+  float rot = rotq(f, f.sec * 9.f, 3.f);
+  const float kk = f.calm ? (f.kick > 0.4f ? 1.f : 0.f) : f.kick;  // CALM: the rings jump out on the beat instead of breathing (radius changes redraw the whole ring)
   circ(g, CX, CY, 198, DEEP2);
-  dashRing(g, CX, CY, 150 + 3 * f.kick, 10, 5, rot, DEEP2);
-  dashRing(g, CX, CY, 100 + 5 * f.kick, 3, 9, -rot * 1.7f, DEEP2);
+  dashRing(g, CX, CY, 150 + 3 * kk, 10, 5, rot, DEEP2);
+  dashRing(g, CX, CY, 100 + 5 * kk, 3, 9, -rot * 1.7f, DEEP2);
   if (spokes)
     for (int k = 0; k < 12; ++k) {
       V2 a = polar(104, rot * 0.5f + k * 30.f), b = polar(146, rot * 0.5f + k * 30.f);
       g.drawLine((int)a.x, (int)a.y, (int)b.x, (int)b.y, DEEP);
     }
   if (m.playing) {  // beat shock-wave
-    float r = 30 + f.beat * 168;
-    Col c = dimc(PNK, (1 - f.beat) * 0.85f);
+    float wb = f.calm ? floorf(f.beat * 3.f) * (1.f / 3.f) : f.beat;  // CALM: the wave moves in 3 steps per beat
+    float r = 30 + wb * 168;
+    Col c = dimc(PNK, (1 - wb) * 0.85f);
     circ(g, CX, CY, r, c); circ(g, CX, CY, r + 1, c);
-    if (!f.stepped) circ(g, CX, CY, r * 0.6f, dimc(VIO, (1 - f.beat) * 0.5f));
+    if (!f.stepped) circ(g, CX, CY, r * 0.6f, dimc(VIO, (1 - wb) * 0.5f));
   }
 }
 
 void spectrumRing(const Frame& f, float r1) {
   SectionScope secSpec_(f.g, SEC_SPEC);
   Gfx& g = f.g;
-  float rot = rotq(f, f.sec * -14.f);
+  float rot = rotq(f, f.sec * -14.f, 11.25f);
   for (int i = 0; i < 32; ++i) {
     int band = i < 16 ? i / 2 : (31 - i) / 2;
     float len = 5 + f.spec(band) * 36;
@@ -129,7 +136,7 @@ void lissajous(const Frame& f, float R) {
   int note = m.note >= 0 ? m.note : 0;
   float a = 1.f + (float)(note % 4), b = 2.f + (float)((note / 4) % 3);
   if (a == b) b += 1;
-  float ph = f.sec * 75.f;
+  float ph = f.calm ? floorf(f.sec * 5.f) * 15.f : f.sec * 75.f;  // CALM: 5 steps per second
   const int N = 48;
   float px[N + 2], py[N + 2];
   for (int i = 0; i <= N; ++i) {
@@ -137,7 +144,8 @@ void lissajous(const Frame& f, float R) {
     px[i] = CX + R * fsin(a * t + ph);
     py[i] = CY + R * fsin(b * t);
   }
-  Col c = m.note >= 0 ? hsv(0.48f + m.tx * 0.45f, 0.8f, 1.f) : VIO;
+  // CALM: the hue follows the finger in 8 steps (a hue that changes with every pixel of movement redraws the whole figure each frame)
+  Col c = m.note >= 0 ? hsv(0.48f + (f.calm ? floorf(m.tx * 8.f) * 0.125f : m.tx) * 0.45f, 0.8f, 1.f) : VIO;
   Col d = dimc(c, 0.28f);
   (void)d;
   for (int i = 0; i < N; ++i) wline(g, px[i], py[i], px[i + 1], py[i + 1], 2.4f, c);
@@ -177,7 +185,9 @@ void comet(const Frame& f, Col head) {
   float px = 0, py = 0;
   bool have = false;
   struct { bool on; int x, y, w, h; Col c; } pend = {false, 0, 0, 0, 0, 0};
-  for (int i = kTrailLen - 1; i >= 0; --i) {
+  // CALM: every second point of the newest 16 (half the strokes, a shorter tail); the finger-driven parts redraw on every frame
+  const int first = f.calm ? 15 : kTrailLen - 1, stride = f.calm ? 2 : 1;
+  for (int i = first; i >= 0; i -= stride) {
     float x, y, life;
     if (!f.trail(i, x, y, life)) {
       have = false;
@@ -198,7 +208,7 @@ void comet(const Frame& f, Col head) {
         wline(g, px, py, x, y, 2.5f + 7 * life, mix(dimc(c, 0.4f), c, life));  // one stroke: thick and bright when fresh
       }
       // sparks drift away from the path as the point ages
-      if (i > 1 && (i & 1)) {
+      if (i > 1 && (f.calm ? (i & 3) == 3 : (i & 1))) {
         float age = 1 - life;
         float a = hashf((uint32_t)(i * 97 + (int)(m.trailX[i] * 4099))) * 360.f;
         V2 s = polar(6 + age * 44, a, x, y);
@@ -215,7 +225,7 @@ void comet(const Frame& f, Col head) {
     circ(g, x - o, y, 24, CYN); circ(g, x + o, y, 24, PNK);
   }
   // ripples
-  for (int k = 0; k < 2; ++k) {
+  for (int k = 0; k < (f.calm ? 1 : 2); ++k) {  // CALM: one ripple
     float t = fract(f.sec * 1.6f + k * 0.5f);
     circ(g, x, y, f.snap(14 + t * 64, 16), dimc(head, (1 - t) * 0.8f));
   }
@@ -227,7 +237,14 @@ void comet(const Frame& f, Col head) {
     V2 a = polar(27, rot + k * 120.f, x, y);
     arrowHead(g, a.x, a.y, rot + k * 120.f + 180, 9, YEL);
   }
-  // hairlines to the rim
+  // hairlines to the rim. CALM: they stop 120 px from the finger and follow it in 12 px steps (a full-length line that moves with
+  // the finger redraws a whole column and row of tiles on every frame)
+  if (f.calm) {
+    int hx = (int)(floorf(x / 12.f) * 12.f), hy = (int)(floorf(y / 12.f) * 12.f);
+    g.drawLine(hx, hy - 34, hx, hy - 120, DEEP2); g.drawLine(hx, hy + 34, hx, hy + 120, DEEP2);
+    g.drawLine(hx - 34, hy, hx - 120, hy, DEEP2); g.drawLine(hx + 34, hy, hx + 120, hy, DEEP2);
+    return;
+  }
   g.drawLine((int)x, (int)CY - 196, (int)x, (int)y - 34, DEEP2); g.drawLine((int)x, (int)y + 34, (int)x, (int)CY + 196, DEEP2);
   g.drawLine((int)CX - 196, (int)y, (int)x - 34, (int)y, DEEP2); g.drawLine((int)x + 34, (int)y, (int)CX + 196, (int)y, DEEP2);
 }
@@ -247,7 +264,7 @@ void hudTop(const Frame& f) {
   // loop: arc that fills with the loop position, one tick per layer
   if (m.loopPlay || m.loopRec) {
     Col lc = m.loopRec ? PNK : GRN;
-    arcLine(g, CX, CY, 190, -90, -90 + 360 * f.q(clamp01(m.loopPos), 16), dimc(lc, 0.7f), 2);
+    loopArc(f, 190, m.loopPos, dimc(lc, 0.7f), 2);
     for (int i = 0; i < m.loopLayers && i < 4; ++i) rectf(g, CX - 16 + i * 9, 110, 6, 6, lc);
   }
 }
@@ -293,7 +310,7 @@ void pads(const Frame& f) {
   char num[4];
   // radar sweep: once per bar
   if (m.playing) {
-    float sweep = -90.f + (m.step + (f.stepped ? 0.f : fract(m.beatPhase * 4))) * 22.5f;
+    float sweep = -90.f + (m.step + ((f.stepped || f.calm) ? 0.f : fract(m.beatPhase * 4))) * 22.5f;  // CALM: the radar ticks with the step (a sweep that moves every frame redraws its 5 long strokes each time)
     for (int k = 4; k >= 0; --k) {
       V2 a = polar(layout::kPadHubR + 2, sweep - k * 3.f), b = polar(203, sweep - k * 3.f);
       wline(g, a.x, a.y, b.x, b.y, k == 0 ? 3 : 2, k == 0 ? WHT : dimc(CYN, 0.5f - k * 0.1f));
@@ -317,7 +334,7 @@ void pads(const Frame& f) {
     fmtInt(p + 1, 1, false, num);
     ntext(g, o.x, o.y - 11, num, 11, 22, fl > 0.4f ? WHT : col, 0, 2);
     if (p == m.selectedPad) {
-      float rot = rotq(f, f.sec * 60.f);
+      float rot = rotq(f, f.sec * 60.f, 6.f);
       float da = (p < 8 ? 6.f : 10.f);
       for (float aa = q.a0 + fmodf(rot, da * 2); aa < q.a1 - da; aa += da * 2) {
         arcLine(g, CX, CY, q.r1 - 6, aa, aa + da, WHT, 2);
@@ -336,7 +353,7 @@ void pads(const Frame& f) {
     }
   }
   // hub: counter-rotating polygons breathing with the level
-  float rot = rotq(f, f.sec * 40.f);
+  float rot = rotq(f, f.sec * 40.f, 6.f);
   float mx = 0;
   for (int p = 0; p < kNumPads; ++p) mx = fmaxf(mx, f.flash(p));
   ngon(g, CX, CY, 62 - 4 * mx, 8, rot, dimc(VIO, 0.8f), 2);
@@ -356,11 +373,12 @@ void sample(const Frame& f) {
   scopeBg(f, false);
   const float R = 132;
   float rot = -90;
+  const float kk = f.calm ? (f.kick > 0.4f ? 1.f : 0.f) : f.kick;  // CALM: the 96 bars swell on the beat (2 states), not on every kick step
   if (m.hasSample) {
     int ph = m.playhead >= 0 ? (int)(m.playhead * kWaveOverview) : -1;
     for (int i = 0; i < kWaveOverview; ++i) {
       int v = m.wave[i] < 0 ? -m.wave[i] : m.wave[i];
-      float amp = 3 + v / 127.f * 44 * (0.85f + 0.15f * f.kick);
+      float amp = 3 + v / 127.f * 44 * (0.85f + 0.15f * kk);
       float a = rot + 360.f * i / kWaveOverview;
       int back = ph >= 0 ? (ph - i + kWaveOverview) % kWaveOverview : 99;
       Col c = hsv(0.5f + 0.42f * tri((float)i / kWaveOverview), 0.85f, 1.f);

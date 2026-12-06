@@ -82,12 +82,17 @@ class Engine {
   // Output-stage meters since the last call (then reset): highest |mix| before the limiter, highest output, % of samples whose mix
   // exceeded full scale, % of samples that reached the soft knee. For [stat] and the host headroom test.
   void limiterReport(float& maxPre, float& maxOut, float& overFsPct, float& kneePct);
+  // Load shedding (audio task only, between two render() calls): 0 = full sound, 1 = GRID tails end sooner and ringing PIANO / GRID voices
+  // are cut earlier, 2 = also GRID chords are root + fifth and no new bell while 3 GRID voices sound. LoadGovernor picks the level.
+  void setShed(int level);
+  int shedLevel() const;
   int keyVoicesActive() const;  // PIANO / GRID voices still sounding (tests: nothing may hang)
   static int numSamplePresets();
   static const char* samplePresetName(int preset);
 
   // ---- PIANO ----
-  void keyOn(int note, float velocity, int timbre);  // timbre 0 EPIANO 1 GRAND 2 ORGAN
+  // timbre 0 EPIANO 1 GRAND 2 ORGAN (3 STAB, 4 BELL: GRID); 5 MARIMBA, 6 KALIMBA: struck, they ring out on their own (longRing = SUS)
+  void keyOn(int note, float velocity, int timbre, bool longRing = false);
   void keyOff(int note);
   void keysAllOff();
   void keysSustain(bool on);
@@ -97,6 +102,14 @@ class Engine {
   void gtrPluck(int string, int midi, float velocity, int delayMs, int flags);
   void gtrDamp();                 // finger on all strings
   void gtrSetTone(int tone);      // 0 STEEL 1 NYLON 2 ELEC
+  // ---- HARP (12 strings, index 0 = lowest) ----
+  void harpPluck(int string, int midi, float velocity, int delayMs, bool sus);  // sus = long decay
+  void harpDamp();
+  // ---- STEP (16-step circular sequencer; pattern entry 0 = rest, 1..8 = row + 1 = scale degree) ----
+  void stepSet(int idx, int row1);
+  void stepPlay(bool on);                 // plays on the shared clock: position = clock step % length
+  void stepLen(int len);                  // 16 or 8
+  void stepNote(int row, float velocity); // audition one row with the current KAOS program
   // ---- GRID ----
   void gridToggle(int track, int scene);  // queue start / stop at the next bar
   void gridScene(int scene);              // launch a whole column at the next bar

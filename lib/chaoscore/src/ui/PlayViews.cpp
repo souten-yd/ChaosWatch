@@ -1,4 +1,4 @@
-// ChaosWatch UI - faces of the PIANO / GUITAR / GRID modes. All five themes share this layout and
+// ChaosWatch UI - faces of the PIANO / GUITAR / GRID modes (STEP / HARP / KALIMBA and their effects live in PlayLive.cpp). All five themes share this layout and
 // only differ by the colour set (PlayPal). Geometry comes from layout:: so touch and drawing agree.
 // Original artwork: keys, strings and rounded "clip cells" with track glyphs - nothing is copied
 // from a commercial controller.
@@ -20,6 +20,8 @@ void rframe(Gfx& g, float x, float y, float w, float h, int r, Col c, Col inner)
   g.drawRoundRect(ix, iy, iw, ih, r, c);
   if (iw > 4 && ih > 4) g.drawRoundRect(ix + 1, iy + 1, iw - 2, ih - 2, r > 1 ? r - 1 : r, c);
 }
+// always quantized (also in SMOOTH motion): a flash that fades in 3 steps redraws its tiles 3 times instead of every frame
+inline float qz(float v, int levels) { return floorf(v * levels + 0.5f) / (float)levels; }
 const char* const kTrackNames[5] = {"DRUMS", "BASS", "CHORD", "MELODY", "SAMPLE"};
 const char kSceneLetter[4][2] = {"A", "B", "C", "D"};
 
@@ -222,6 +224,7 @@ void renderPlay(const Frame& f, const PlayPal& p) {
   switch (f.m.mode) {
     case Mode::PIANO: piano(f, p); break;
     case Mode::GUITAR: guitar(f, p); break;
+    case Mode::STEP: case Mode::HARP: case Mode::KALIMBA: renderPlayLive(f, p); break;  // PlayLive.cpp
     default: grid(f, p); break;
   }
 }

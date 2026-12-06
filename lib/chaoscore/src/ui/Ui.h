@@ -69,6 +69,27 @@ constexpr int kGridSceneY = 78, kGridSceneH = 26;
 bool gridCellAt(int px, int py, int& track, int& scene);  // a clip cell
 int gridSceneAt(int px, int py);                         // scene button or -1
 
+// ---- STEP: 16 sectors clockwise from 12 o'clock (22.5 deg each), 8 pitch rows from the hub outwards (innermost = lowest) ----
+// The touch test has no dead band: every point of the ring maps to a cell (inside the hub rim it maps to the innermost row).
+constexpr int kStepHubR = 40, kStepRowH = 27;   // 6 rows of 27 px: row r spans radius kStepHubR + r * kStepRowH .. + kStepRowH (the last one reaches 202; the hit area runs on to kRingInner = 205)
+constexpr float kStepDeg = 22.5f;
+// sector (0..15) and row (0..5) under the pixel; false inside the hub (r < kStepHubR - 8) or outside the face
+bool stepCellAt(int px, int py, int& step, int& row);
+// start angle of sector s in screen degrees (0 = 3 o'clock, clockwise)
+inline float stepStartDeg(int s) { return -90.f + kStepDeg * (float)s; }
+// ---- HARP: 12 vertical strings, the round face cuts their length ----
+constexpr float kHarpDX = 31.f;
+constexpr int kHarpMaxHalf = 150;               // longest half length (the middle strings stop here, the outer ones are cut by the circle)
+float harpStringX(int s);
+void harpStringExtent(int s, float& y0, float& y1);  // drawn from y0 to y1
+// string under the pixel (nearest one; a finger slightly beside the outermost strings still plucks them), -1 none
+int harpStringAt(int px, int py);
+// ---- KALIMBA: 11 tines growing from a common base line, the lowest in the middle, higher ones alternate right / left ----
+constexpr int kKalDX = 29, kKalW = 26, kKalBottom = 332, kKalLen0 = 232, kKalLenStep = 17;
+int kalimbaPos(int rank);                                   // rank 0 = lowest -> 0, 1 -> +1, 2 -> -1, 3 -> +2 ... (tine slot -5..5)
+void kalimbaKeyRect(int rank, int& x, int& y, int& w, int& h);  // as drawn
+int kalimbaKeyAt(int px, int py);                           // rank under the pixel or -1 (generous: the tine slot, a band above its tip)
+
 // MENU overlay: item index under pixel, -1 none (tapping outside closes the menu).
 int menuItemAt(int px, int py, const UiModel& m);
 // True if (px,py) is inside the XY performance area (circle r < kRingInner).
