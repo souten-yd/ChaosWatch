@@ -3,3 +3,4 @@ build*/
 host/out/
 *.ppm
 .vscode/
+release/
