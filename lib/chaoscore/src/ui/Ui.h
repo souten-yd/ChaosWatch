@@ -57,6 +57,7 @@ constexpr int kGtrSplitX = 236;                    // x of the divider
 constexpr int kChordTop = 62, kChordRowH = 42;     // 8 rows: y 62 .. 398
 constexpr int kStringY0 = 108, kStringDY = 54, kStringX0 = 252;
 int guitarChordRow(int py);                        // row 0..7 for a y (clamped: a held finger may drift)
+inline int guitarChordAt(int px, int py) { (void)px; return guitarChordRow(py); }  // chord under a finger of the left hand
 void guitarRowRect(int row, int& x, int& y, int& w, int& h);
 float guitarStringY(int s);                        // centre y of string s (0 = low E, top)
 float guitarStringX1(int s);                       // right end of string s (cut by the round face)
@@ -93,6 +94,12 @@ int kalimbaKeyAt(int px, int py);                           // rank under the pi
 int menuItemAt(int px, int py, const UiModel& m);
 // True if (px,py) is inside the XY performance area (circle r < kRingInner).
 bool inXYArea(int px, int py);
+// Touch position -> the 0..1 pair the App works with (XY pad value, trail, FX): the whole 466 square.
+inline void normTouch(int px, int py, float& tx, float& ty) {
+  tx = px / (float)kW; ty = py / (float)kH;
+  tx = tx < 0 ? 0 : (tx > 1 ? 1 : tx);
+  ty = ty < 0 ? 0 : (ty > 1 ? 1 : ty);
+}
 
 // MENU helpers (used by the renderer; handy for the controller too).
 int menuFirstVisible(const UiModel& m);  // index of the first visible row

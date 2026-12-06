@@ -20,6 +20,7 @@ SET_LOOP_TASK_STACK_SIZE(24 * 1024);
 #include "hal/HalConfig.h"
 #include "hal/InputHal.h"
 #include "hal/MicRecorder.h"
+#include "hal/ScreenShot.h"
 
 #ifdef CW_LAUNCHER
 #include "launcher/back.h"
@@ -72,18 +73,28 @@ void setup() {
   cfg.internal_imu = true;
   cfg.internal_mic = true;
   cfg.internal_spk = true;
-  cfg.pmic_button = true;  // BtnPWR via M5PM1
+  cfg.pmic_button = true;  // BtnPWR via the PMIC (StopWatch: M5PM1, CoreS3: AXP2101 getPekPress, M5Unified.inl update(): _use_pmic_button)
   M5.begin(cfg);
   // 電源の横の緑のライトを消す（利用者 2026-12-05「ChaosWatch 電源横のライト消して」）。M5Unified は StopWatch の起動で
   // M5PM1 の LED_EN を入れる。ControlDeck コンパニオンと同じ消し方
-  M5.Power.M5pm1.setLedEnLevel(false);
+#ifndef CW_BOARD_CORES3
+  M5.Power.M5pm1.setLedEnLevel(false);  // StopWatch only (the CoreS3 has an AXP2101 and no such LED)
+#endif
 
   Serial.println();
+#ifdef CW_BOARD_CORES3
+  Serial.println("ChaosWatch CW-01 (M5Stack CoreS3, native 320x240 UI)");
+  if (M5.getBoard() != m5::board_t::board_M5StackCoreS3 && M5.getBoard() != m5::board_t::board_M5StackCoreS3SE) {
+    Serial.printf("[boot] WARNING: board id %d is not M5StackCoreS3 (%d)\n", (int)M5.getBoard(),
+                  (int)m5::board_t::board_M5StackCoreS3);
+  }
+#else
   Serial.println("ChaosWatch CW-01");
   if (M5.getBoard() != m5::board_t::board_M5StopWatch) {
     Serial.printf("[boot] WARNING: board id %d is not M5StopWatch (%d)\n", (int)M5.getBoard(),
                   (int)m5::board_t::board_M5StopWatch);
   }
+#endif
   Serial.printf("[boot] heap %u, psram %u (total %u)\n", (unsigned)ESP.getFreeHeap(),
                 (unsigned)ESP.getFreePsram(), (unsigned)ESP.getPsramSize());
 
@@ -144,6 +155,7 @@ void loop() {
   uint32_t renderUs = micros() - tr - flushUs;  // drawing into the framebuffer (and recording) without the flush
   M5.update();
   g_input.pollFast(g_app);  // read the touch once more right after the push
+  serviceShot();            // serial "shot" -> dump the LCD (tools/serial_shot.py); here, so it never races the drawing
 
   // ---- stats ----------------------------------------------------------------------------
   uint32_t frameUs = micros() - t0;
@@ -178,7 +190,7 @@ void loop() {
           "underrun %lu maxRender %lu us maxGap %lu us | heap %u (min %u) int-dma %u | psram %u\n",
           g_fps, (unsigned long)(g_sumRenderUs / g_frames), (unsigned long)(g_sumPushUs / g_frames),
           (unsigned long)(g_sumPushRects / g_frames),
-          (unsigned long)(g_sumPushPx / g_frames / 1000), (unsigned long)(g_sumDirty / g_frames), 30 * 30,
+          (unsigned long)(g_sumPushPx / g_frames / 1000), (unsigned long)(g_sumDirty / g_frames), g_display.gfx().tiles(),
           (unsigned long)g_maxFrameUs, (unsigned long)g_audio.blocks(), (unsigned long)g_audio.underruns(),
           (unsigned long)g_audio.maxRenderUs(), (unsigned long)g_audio.maxGapUs(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
           (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), (unsigned)ESP.getFreePsram());
@@ -190,7 +202,7 @@ void loop() {
           (unsigned long)g_sumTwoPass, (unsigned long)g_frames, (unsigned long)(g_sumPass1 / g_frames), (unsigned long)(g_sumPass2 / g_frames),
           (unsigned long)(g_sumCmds / g_frames), (unsigned long)(g_sumRects / g_frames), (unsigned long)(g_sumExec / g_frames),
           (unsigned long)(g_sumSkip / g_frames));
-      Serial.printf("[draw] strip: bands %lu per frame, draw into bands %lu us, copy to framebuffer %lu us (both included in replay above; 0 bands = CW_STRIP off / frame drawn directly) | mode %d theme %d\n",
+      Serial.printf("[draw] strip: bands %lu per frame, draw into bands %lu us, send/copy to the panel %lu us (CoreS3: start the SPI DMA of a band + wait for the previous one; StopWatch: copy to the framebuffer; both included in replay above; the last DMA wait is in push) | 0 bands = CW_STRIP off / frame drawn directly | mode %d theme %d\n",
                     (unsigned long)(g_sumBands / g_frames), (unsigned long)(g_sumBandDraw / g_frames), (unsigned long)(g_sumBandCopy / g_frames),
                     (int)snap.mode, (int)snap.theme);
       Serial.printf("[stack] loop task free %u B | build: retained=%d strip=%d hist_internal=%d arc_coarse=%d\n", (unsigned)uxTaskGetStackHighWaterMark(nullptr), CW_RETAINED, CW_STRIP, CW_HIST_INTERNAL, CW_ARC_COARSE);

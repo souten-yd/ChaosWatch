@@ -9,8 +9,19 @@
 #include "engine/Engine.h"
 #include "engine/PlayVoices.h"
 #include "ui/Ui.h"
+#ifdef CW_UI_CORES3
+#include "ui/s3/S3Layout.h"
+#endif
 
 namespace cw {
+
+// Hit-tests / geometry of the screen this firmware is built for: the round 466x466 face (ui/Ui.h lay::) or, with
+// CW_UI_CORES3, the 320x240 CoreS3 screen (ui/s3/S3Layout.h s3::). Same function names, chosen at compile time.
+#ifdef CW_UI_CORES3
+namespace lay = s3;
+#else
+namespace lay = layout;
+#endif
 
 namespace {
 constexpr uint32_t kHoldMs = 420;
@@ -42,7 +53,13 @@ const char* const kChordRoman[4] = {"I", "IV", "V", "VI"};
 const char* const kSpeedNames[] = {"SLOW", "MID", "FAST"};
 constexpr int kStrumMs[3] = {20, 10, 4};
 constexpr int kChordCount[3] = {1, 3, 4};
+#ifdef CW_UI_CORES3
+const char* const kThemeNames[] = {"NIGHT", "DAY"};  // the CoreS3 screen has its own two skins (ui/s3)
+constexpr int kThemeCount = s3::kSkins;
+#else
 const char* const kThemeNames[] = {"SEGMENT", "CALC", "GAMEWTCH", "NEON", "BLUEPRNT", "VAPOR", "TERMINAL", "PAPER", "AURORA", "CANDY"};
+constexpr int kThemeCount = (int)Theme::COUNT;
+#endif
 const char* const kMotionNames[] = {"SMOOTH", "STEPPED"};
 
 enum MenuItem {
@@ -85,7 +102,7 @@ struct Settings3 {
 // V4 = V3 + piano size + sample preset (append-only; magic = kSettingsMagic, the V3 part keeps kSettingsMagicV3's layout).
 struct Settings4 {
   Settings3 v3;
-  uint8_t pianoFull;     // piano key size: 0 = BIG (default), 1 = FULL, 2 = HUGE  (layout::kPiano*)
+  uint8_t pianoFull;     // piano key size: 0 = BIG (default), 1 = FULL, 2 = HUGE  (lay::kPiano*)
   uint8_t samplePreset;  // synthesized sample set 0..kNumSamplePresets-1
   uint8_t rsv[2];
 };
@@ -103,6 +120,18 @@ struct Settings5 {
 // ---- HELP pages (one per mode + the settings menu). 22 characters per line at most: the round face
 // is read at scale 2.4 (see ui/HelpView.cpp). Edge order is 12 / 3 / 6 / 9 o'clock.
 struct HelpPage { const char* title; const char* line[kHelpLines]; int n; };
+#ifdef CW_UI_CORES3
+// CoreS3: no keys, everything is on the screen (top bar, left rail, HOME).
+const HelpPage kHelp[] = {
+  {"KAOS", {"PAD   X NOTE  Y TONE", "RAIL  LOOP ARP HOLD CLR", "< >   PICK A SOUND", "FX    ON, THEN DRAG PAD", "REC   SAMPLE THE MIC", "FACE  HOME: MODES SETUP", "POWER KEY = HOME TOO"}, 7},
+  {"PADS", {"PAD   HIT 16 DRUMS", "RAIL  PLAY REC CLR FILL", "REC ON: HITS ARE KEPT", "FILL ON: HOLD = REPEAT", "< >   PICK A KIT", "FX    ON, THEN DRAG", "FACE  HOME"}, 7},
+  {"SAMPLE", {"PAD   X PITCH  Y GRAIN", "RAIL  LOOP ARP HOLD CLR", "< >   PICK A PLAYER", "REC   RECORD, TAP = STOP", "FX    ON, THEN DRAG PAD", "SETUP SMP SET = SOUNDS", "FACE  HOME"}, 7},
+  {"PIANO", {"KEYS  TOUCH / SLIDE", "LOW IN A KEY = LOUDER", "RAIL  OCT+ CHD SUS OCT-", "< >   PICK A TIMBRE", "DOTS  NOTES OF THE KEY", "SETUP PIANO SZ = KEYS", "FACE  HOME"}, 7},
+  {"GUITAR", {"LEFT  TAP A CHORD", "RIGHT DRAG = STRUM", "TAP A STRING = 1 NOTE", "GREY STRIP = DEAD MUTE", "RAIL  MUTE PM CAPO SPD", "< >   STEEL NYLON ELEC", "FACE  HOME"}, 7},
+  {"GRID", {"CELL  START / STOP CLIP", "A-D   START A WHOLE ROW", "ALL CHANGE ON THE BAR", "RAIL  REC STOP CLR AUTO", "REC + EMPTY CELL = DRAW", "< >   SOUND TO RECORD", "FACE  HOME"}, 7},
+  {"SETUP", {"TAP LEFT / RIGHT OF A", "BOX = VALUE DOWN / UP", "HOLD = KEEPS GOING", "RED BOX: TAP TWICE", "PAGE  MORE SETTINGS", "X     CLOSE AND SAVE", ""}, 6},
+};
+#else
 const HelpPage kHelp[] = {
   {"KAOS", {"TOUCH  X NOTE Y TONE", "EDGE LOOP ARP HOLD CLR", "YEL TAP  NEXT SOUND", "YEL HOLD+DRAG  FX", "BLU TAP  NEXT MODE", "BLU HOLD  REC SAMPLE", "YEL+BLU  SETTINGS"}, 7},
   {"PADS", {"TOUCH  PLAY 16 PADS", "EDGE PLAY REC CLR FILL", "YEL TAP  NEXT KIT", "YEL HOLD+DRAG  FX", "BLU TAP  NEXT MODE", "BLU HOLD  REC SAMPLE", "YEL+BLU  SETTINGS"}, 7},
@@ -115,6 +144,7 @@ const HelpPage kHelp[] = {
   {"KALIMBA", {"TOUCH  PLAY TINES", "TWO FINGERS OK", "EDGE OCT+ CHD SUS OCT-", "YEL TAP  NEXT SOUND", "BLU TAP  NEXT MODE", "YEL HOLD+DRAG  FX", "YEL+BLU  SETTINGS"}, 7},
   {"SETTINGS", {"YEL TAP  NEXT ROW", "BLU TAP  CHANGE / RUN", "TWICE  SURE? ASKS AGAIN", "TOUCH ROW  SELECT + RUN", "TOUCH OUTSIDE  CLOSE", "YEL+BLU  CLOSE", "HELP  YEL NEXT BLU BACK"}, 7},
 };
+#endif
 constexpr int kNumHelpPages = sizeof(kHelp) / sizeof(kHelp[0]);
 
 // Touch trail timestamps are kept outside UiModel (the UI only sees ages).
@@ -151,7 +181,11 @@ void App::init(Engine* engine, Platform* platform) {
 void App::presetVars(int preset) {
   preset_ = preset == PRESET_EMPTY ? PRESET_EMPTY : PRESET_PARTY;
   bool party = preset_ == PRESET_PARTY;
+#ifdef CW_UI_CORES3
+  m_.theme = (Theme)0;  // NIGHT
+#else
   m_.theme = party ? Theme::NEON : Theme::SEGMENT;
+#endif
   m_.motion = Motion::SMOOTH;
   scaleIdx_ = party ? kPartyScale : 0;
   key_ = party ? kPartyKey : 0;
@@ -182,7 +216,9 @@ void App::pushToEngine(bool seed) {
   e_->gtrSetTone(gtrTone_);
   e_->gridAuto(gridAuto_);
   e_->setHold(gHold);
+#ifndef CW_UI_CORES3  // no STEP screen on the CoreS3 yet
   stepSend();
+#endif
   if (seed) e_->seedPartyLoop();  // after scale/kit so the bass follows the key
 }
 
@@ -252,6 +288,9 @@ void App::onKey(Key k, bool down) {
 }
 
 void App::keyTap(Key k) {
+#ifdef CW_UI_CORES3
+  if (k == Key::PWR) { s3Power(); return; }  // the only key: HOME / back
+#endif
   if (recording_) return;
   if (m_.overlay == Overlay::HELP) {  // A = next page, B = previous page, power = back to the menu
     if (k == Key::PWR) openMenu(true);
@@ -283,14 +322,27 @@ static const App::ModeDesc kModes[(int)Mode::COUNT] = {
   {"PIANO", 0, {"OCT+", "CHORD", "SUS", "OCT-"}, &App::touchPiano, &App::ringPiano, &App::yellowPiano, nullptr, &App::leavePiano, &App::updPiano},
   {"GUITAR", 0, {"MUTE", "PM", "CAPO", "SPEED"}, &App::touchGuitar, &App::ringGuitar, &App::yellowGuitar, nullptr, &App::leaveGuitar, &App::updGuitar},
   {"GRID", 0, {"REC", "STOP", "CLEAR", "AUTO"}, &App::touchGrid, &App::ringGrid, &App::yellowXY, nullptr, &App::leaveGrid, &App::updGrid},
+#ifdef CW_UI_CORES3  // STEP / HARP / KALIMBA have no CoreS3 screen yet: never entered (modeEnabled / setMode), the rows only keep the table whole
+  {"STEP", 0, {"LOOP", "ARP", "HOLD", "CLEAR"}, &App::touchXY, &App::ringXY, &App::yellowXY, nullptr, nullptr, &App::updXY},
+  {"HARP", 0, {"LOOP", "ARP", "HOLD", "CLEAR"}, &App::touchXY, &App::ringXY, &App::yellowXY, nullptr, nullptr, &App::updXY},
+  {"KALIMBA", 0, {"LOOP", "ARP", "HOLD", "CLEAR"}, &App::touchXY, &App::ringXY, &App::yellowXY, nullptr, nullptr, &App::updXY},
+#else
   {"STEP", 0, {"PLAY", "CLEAR", "LEN", "RANDOM"}, &App::touchStep, &App::ringStep, &App::yellowStep, nullptr, &App::leaveFingers, &App::updStep},
   {"HARP", 0, {"OCT+", "CHORD", "SUS", "OCT-"}, &App::touchHarp, &App::ringHarp, &App::yellowHarp, nullptr, &App::leaveFingers, &App::updHarp},
   {"KALIMBA", 0, {"OCT+", "CHORD", "SUS", "OCT-"}, &App::touchKal, &App::ringKal, &App::yellowKal, nullptr, &App::leaveFingers, &App::updKal},
+#endif
 };
 const App::ModeDesc& App::desc(Mode md) const { return kModes[(int)md < (int)Mode::COUNT ? (int)md : 0]; }
+#ifdef CW_UI_CORES3
+bool App::modeEnabled(int md) const { return md < (int)Mode::STEP && (md < 3 || ((modeMask_ >> md) & 1)); }  // STEP / HARP / KALIMBA: no CoreS3 screen yet
+#else
 bool App::modeEnabled(int md) const { return md < 3 || ((modeMask_ >> md) & 1); }
+#endif
 
 void App::setMode(Mode md) {
+#ifdef CW_UI_CORES3
+  if (!modeEnabled((int)md) && (int)md >= (int)Mode::STEP) md = Mode::KAOS;  // a mode the CoreS3 cannot show: back to KAOS
+#endif
   if (md == m_.mode) return;
   const ModeDesc& old = desc(m_.mode);
   if (old.leave) (this->*old.leave)();
@@ -354,6 +406,11 @@ void App::onTouch(bool down, int px, int py) {
 }
 
 void App::onTouches(const TouchPt* pts, int n) {
+#ifdef CW_UI_CORES3
+  TouchPt s3pts[2];
+  n = s3Filter(pts, n, s3pts);  // on-screen buttons / panels take their fingers; the rest plays
+  pts = s3pts;
+#endif
   bool down = n > 0;
   nPts_ = n > 2 ? 2 : (n < 0 ? 0 : n);
   for (int i = 0; i < nPts_; ++i) pts_[i] = pts[i];
@@ -362,29 +419,30 @@ void App::onTouches(const TouchPt* pts, int n) {
   bool edgeDown = down && !touchWasDown_;
   bool edgeUp = !down && touchWasDown_;
   touchWasDown_ = down;
-  float tx = px / (float)layout::kW, ty = py / (float)layout::kH;
-  tx = tx < 0 ? 0 : (tx > 1 ? 1 : tx);
-  ty = ty < 0 ? 0 : (ty > 1 ? 1 : ty);
+  float tx, ty;
+  lay::normTouch(px, py, tx, ty);
   m_.touchDown = down;
   if (down) { m_.tx = tx; m_.ty = ty; }
 
   if (m_.overlay == Overlay::RECORDING) return;
+#ifndef CW_UI_CORES3  // (CoreS3: s3Filter handles the panels)
   if (m_.overlay == Overlay::HELP) {  // upper half = previous page, lower half = next, bezel = back
     if (edgeDown) {
-      float dx = px - layout::kCX, dy = py - layout::kCY;
-      if (dx * dx + dy * dy >= (float)layout::kRingInner * layout::kRingInner) openMenu(true);
-      else setHelpPage(m_.helpPage + (py < layout::kCY ? -1 : 1));
+      float dx = px - lay::kCX, dy = py - lay::kCY;
+      if (dx * dx + dy * dy >= (float)lay::kRingInner * lay::kRingInner) openMenu(true);
+      else setHelpPage(m_.helpPage + (py < lay::kCY ? -1 : 1));
     }
     return;
   }
   if (m_.overlay == Overlay::MENU) {
     if (edgeDown) {
-      int it = layout::menuItemAt(px, py, m_);
+      int it = lay::menuItemAt(px, py, m_);
       if (it >= 0) { m_.menuSel = it; menuTap(it); buzz(8, 100); }
       else openMenu(false);
     }
     return;
   }
+#endif
 
   // touch trail (all modes)
   if (down && nowMs_ - lastTrailMs_ >= 16) {
@@ -403,9 +461,9 @@ void App::onTouches(const TouchPt* pts, int n) {
   }
 
   if (edgeDown) {
-    touchStartRing_ = layout::ringButtonAt(px, py);
-    // PIANO: a key wins over the bezel buttons up to layout::kPianoReach (keys reach to the edge of the face)
-    if (touchStartRing_ >= 0 && m_.mode == Mode::PIANO && layout::pianoKeyAt(px, py, pianoSz_) >= 0) touchStartRing_ = -1;
+    touchStartRing_ = lay::ringButtonAt(px, py);
+    // PIANO: a key wins over the bezel buttons up to lay::kPianoReach (keys reach to the edge of the face)
+    if (touchStartRing_ >= 0 && m_.mode == Mode::PIANO && lay::pianoKeyAt(px, py, pianoSz_) >= 0) touchStartRing_ = -1;
     if (touchStartRing_ >= 0) { ringPress(touchStartRing_); buzz(10, 140); return; }
   }
   if (touchStartRing_ >= 0) {
@@ -424,7 +482,7 @@ void App::touchXY(const TouchEv& t) {
 
 void App::touchPads(const TouchEv& t) {
   if (t.down) {
-    int pad = layout::padAt(t.px, t.py);
+    int pad = lay::padAt(t.px, t.py);
     if (pad >= 0 && pad != lastPad_) {
       e_->padHit(pad, 0.95f);
       m_.selectedPad = pad;
@@ -518,24 +576,29 @@ void App::openMenu(bool open) {
   }
 }
 
-void App::menuTap(int row) {
+void App::menuTap(int row, int d) {
   if (row < 0 || row >= m_.menuCount) return;
   int item = menuItems_[row];
   if (item != armedItem_) armedItem_ = -1;  // moving on cancels a pending confirmation
+  d = d < 0 ? -1 : 1;                       // direction of the change (the round face only ever steps forward)
   switch (item) {
     case MI_HELP: openHelp((int)m_.mode); return;
-    case MI_THEME: m_.theme = (Theme)(((int)m_.theme + 1) % (int)Theme::COUNT); break;
+    case MI_THEME: m_.theme = (Theme)(((int)m_.theme + d + kThemeCount) % kThemeCount); break;
     case MI_MOTION: m_.motion = (Motion)(((int)m_.motion + 1) % (int)Motion::COUNT); break;
-    case MI_SCALE: scaleIdx_ = (scaleIdx_ + 1) % Engine::numScales(); e_->setScale(scaleIdx_, key_, octaves_); break;
-    case MI_KEY: key_ = (key_ + 1) % 12; e_->setScale(scaleIdx_, key_, octaves_); break;
-    case MI_OCT: octaves_ = octaves_ % 4 + 1; e_->setScale(scaleIdx_, key_, octaves_); break;
-    case MI_BPM: bpm_ = (floorf(bpm_ / 5.f) + 1.f) * 5.f; if (bpm_ > 200) bpm_ = 70; e_->setBpm(bpm_); break;
-    case MI_FX: gFxType = (gFxType + 1) % Engine::numFx(); e_->setFxType(gFxType); break;
+    case MI_SCALE: scaleIdx_ = (scaleIdx_ + d + Engine::numScales()) % Engine::numScales(); e_->setScale(scaleIdx_, key_, octaves_); break;
+    case MI_KEY: key_ = (key_ + d + 12) % 12; e_->setScale(scaleIdx_, key_, octaves_); break;
+    case MI_OCT: octaves_ = (octaves_ - 1 + d + 4) % 4 + 1; e_->setScale(scaleIdx_, key_, octaves_); break;
+    case MI_BPM:
+      if (d > 0) { bpm_ = (floorf(bpm_ / 5.f) + 1.f) * 5.f; if (bpm_ > 200) bpm_ = 70; }
+      else { bpm_ = (ceilf(bpm_ / 5.f) - 1.f) * 5.f; if (bpm_ < 70) bpm_ = 200; }
+      e_->setBpm(bpm_);
+      break;
+    case MI_FX: gFxType = (gFxType + d + Engine::numFx()) % Engine::numFx(); e_->setFxType(gFxType); break;
     case MI_TILT: tiltOn_ = !tiltOn_; e_->setTiltEnabled(tiltOn_); break;
-    case MI_VOL: gVol = gVol % 10 + 1; e_->setMasterVolume(gVol / 10.f); break;
+    case MI_VOL: gVol = (gVol - 1 + d + 10) % 10 + 1; e_->setMasterVolume(gVol / 10.f); break;
     case MI_TAPSND: tapSnd_ = !tapSnd_; if (tapSnd_) p_->vibrate(30, 160); break;
-    case MI_PIANOSZ: pianoSz_ = (pianoSz_ + 1) % layout::kPianoSizes; pianoStop(); e_->keysAllOff(); break;
-    case MI_SMPSET: setSamplePreset((samplePreset_ + 1) % Engine::numSamplePresets()); break;
+    case MI_PIANOSZ: pianoSz_ = (pianoSz_ + d + lay::kPianoSizes) % lay::kPianoSizes; pianoStop(); e_->keysAllOff(); break;
+    case MI_SMPSET: setSamplePreset(samplePreset_ + d); break;
     case MI_PIANO: case MI_GUITAR: case MI_GRID: case MI_STEP: case MI_HARP: case MI_KALIMBA: {
       int md = item == MI_PIANO ? (int)Mode::PIANO : item == MI_GUITAR ? (int)Mode::GUITAR : item == MI_GRID ? (int)Mode::GRID
              : item == MI_STEP ? (int)Mode::STEP : item == MI_HARP ? (int)Mode::HARP : (int)Mode::KALIMBA;
@@ -610,6 +673,10 @@ void App::rebuildMenu() {
   int n = 0;
   for (int it = 0; it < MI_COUNT; ++it) {
     if (it == MI_LAUNCH && !p_->canReturnToLauncher()) continue;
+#ifdef CW_UI_CORES3  // one skin set and no motion style; no motor; HOME shows every mode, so there is nothing to switch off
+    if (it == MI_MOTION || it == MI_TAPSND || it == MI_PIANO || it == MI_GUITAR || it == MI_GRID ||
+        it == MI_STEP || it == MI_HARP || it == MI_KALIMBA) continue;
+#endif
     char* v = menuVals_[n];
     bool armed = it == armedItem_;
     switch (it) {
@@ -678,12 +745,12 @@ void App::applyProgram() {
 }
 void App::yellowXY() {  // KAOS / SAMPLE (and GRID: the recording instrument = KAOS program)
   int md = m_.mode == Mode::SAMPLE ? 2 : 0;
-  programIdx_[md] = (programIdx_[md] + 1) % Engine::numPrograms(md);
+  programIdx_[md] = (programIdx_[md] + progDir_ + Engine::numPrograms(md)) % Engine::numPrograms(md);
   e_->setProgram(md, programIdx_[md]);
   toast(Engine::programName(md, programIdx_[md]));
 }
 void App::yellowPads() {
-  programIdx_[1] = (programIdx_[1] + 1) % Engine::numPrograms(1);
+  programIdx_[1] = (programIdx_[1] + progDir_ + Engine::numPrograms(1)) % Engine::numPrograms(1);
   e_->setProgram(1, programIdx_[1]);
   toast(Engine::programName(1, programIdx_[1]));
 }
@@ -732,7 +799,7 @@ bool App::loadSettings() {
   bool v3 = (n == (int)sizeof(Settings3) && s.magic == kSettingsMagicV3) || v4;
   bool v2 = (n == (int)sizeof(Settings) && s.magic == kSettingsMagicV2) || v3;
   if (!v1 && !v2) return false;
-  m_.theme = (Theme)(s.theme % (int)Theme::COUNT);
+  m_.theme = (Theme)(s.theme % kThemeCount);
   m_.motion = (Motion)(s.motion % (int)Motion::COUNT);
   scaleIdx_ = s.scale % Engine::numScales();
   key_ = s.key % 12;
@@ -759,7 +826,7 @@ bool App::loadSettings() {
       tapSnd_ = s3.tapSound != 0;
       if (v4) {
         const Settings4& s4 = *(const Settings4*)buf;
-        pianoSz_ = s4.pianoFull < layout::kPianoSizes ? s4.pianoFull : layout::kPianoBig;
+        pianoSz_ = s4.pianoFull < lay::kPianoSizes ? s4.pianoFull : lay::kPianoBig;
         samplePreset_ = s4.samplePreset % Engine::numSamplePresets();
         if (v5) {
           const Settings5& s5 = *(const Settings5*)buf;
@@ -892,6 +959,9 @@ void App::update(uint32_t nowMs) {
 
   // expire toast
   if (m_.toast && m_.toast[0] && nowMs - m_.toastMs > 900) m_.toast = "";
+#ifdef CW_UI_CORES3
+  s3Update();
+#endif
 }
 
 // ================================================================ per-mode update / handlers
@@ -951,11 +1021,11 @@ void App::pianoPlay(int semi, float vel) {
 }
 void App::touchPiano(const TouchEv& t) {
   if (!t.down) { if (t.edgeUp) pianoStop(); return; }
-  int semi = layout::pianoKeyAt(t.px, t.py, pianoSz_);
+  int semi = lay::pianoKeyAt(t.px, t.py, pianoSz_);
   if (semi < 0) { pianoStop(); return; }
   if (semi != pianoSemi_) {
     int x, y, w, h;
-    layout::pianoKeyRect(semi, x, y, w, h, pianoSz_);
+    lay::pianoKeyRect(semi, x, y, w, h, pianoSz_);
     float v = 0.55f + 0.45f * ((float)(t.py - y) / (float)h);
     pianoPlay(semi, v < 0.4f ? 0.4f : (v > 1.f ? 1.f : v));
     buzz(5, 80);
@@ -970,7 +1040,7 @@ void App::ringPiano(int idx) {
   }
 }
 void App::yellowPiano() {
-  pianoTimbre_ = (pianoTimbre_ + 1) % kNumPianoTimbres;
+  pianoTimbre_ = (pianoTimbre_ + progDir_ + kNumPianoTimbres) % kNumPianoTimbres;
   toast(kPianoNames[pianoTimbre_]);
 }
 void App::leavePiano() { pianoStop(); e_->keysAllOff(); if (pedal_) { pedal_ = false; e_->keysSustain(false); } }
@@ -1035,29 +1105,29 @@ void App::selectChordRow(int row) {
 void App::guitarFinger(const TouchPt& pt, int slot, bool isNew) {
   GFinger& f = gf_[slot];
   if (isNew) {
-    f.left = pt.x < layout::kGtrSplitX;
+    f.left = pt.x < lay::kGtrSplitX;
     f.lastY = (float)pt.y;
-    if (f.left) { selectChordRow(layout::guitarChordRow(pt.y)); return; }
-    int s = layout::guitarStringAt(pt.x, pt.y);
+    if (f.left) { selectChordRow(lay::guitarChordAt(pt.x, pt.y)); return; }
+    int s = lay::guitarStringAt(pt.x, pt.y);
     if (s >= 0) {
-      guitarPluck(s, 0.8f, 0, layout::guitarMuteZone(pt.x, s));
+      guitarPluck(s, 0.8f, 0, lay::guitarMuteZone(pt.x, s));
       m_.strumDir = 0;
       buzz(6, 90);
     }
     return;
   }
-  if (f.left) { selectChordRow(layout::guitarChordRow(pt.y)); f.lastY = (float)pt.y; return; }
+  if (f.left) { selectChordRow(lay::guitarChordAt(pt.x, pt.y)); f.lastY = (float)pt.y; return; }
   float y = (float)pt.y, y0 = f.lastY;
   f.lastY = y;
   if (fabsf(y - y0) < 1.f) return;
   bool down = y > y0;
   m_.strumDir = down ? 1 : -1;
   float vel = 0.5f + fminf(0.5f, fabsf(y - y0) / 70.f);
-  bool dead = layout::guitarMuteZone(pt.x, 2);
+  bool dead = lay::guitarMuteZone(pt.x, 2);
   int k = 0;
   for (int i = 0; i < 6; ++i) {
     int s = down ? i : 5 - i;
-    float ys = layout::guitarStringY(s);
+    float ys = lay::guitarStringY(s);
     bool crossed = down ? (y0 < ys && y >= ys) : (y0 > ys && y <= ys);
     if (!crossed) continue;
     guitarPluck(s, vel, k * kStrumMs[gtrSpeed_], dead);
@@ -1073,7 +1143,7 @@ void App::touchGuitar(const TouchEv&) {
     for (int k = 0; k < 2; ++k) if (gf_[k].on && gf_[k].id == pt.id) slot = k;
     bool isNew = slot < 0;
     if (isNew) {
-      if ((pt.x - layout::kCX) * (pt.x - layout::kCX) + (pt.y - layout::kCY) * (pt.y - layout::kCY) >= layout::kRingInner * layout::kRingInner) continue;  // bezel
+      if (!lay::inXYArea(pt.x, pt.y)) continue;  // bezel
       for (int k = 0; k < 2; ++k) if (!gf_[k].on) { slot = k; break; }
       if (slot < 0) continue;
       gf_[slot].on = true; gf_[slot].id = pt.id;
@@ -1092,7 +1162,7 @@ void App::ringGuitar(int idx) {
   }
 }
 void App::yellowGuitar() {
-  gtrTone_ = (gtrTone_ + 1) % 3;
+  gtrTone_ = (gtrTone_ + progDir_ + 3) % 3;
   e_->gtrSetTone(gtrTone_);
   toast(kToneNames[gtrTone_]);
 }
@@ -1130,7 +1200,7 @@ void App::loadGrid() {
 void App::touchGrid(const TouchEv& t) {
   if (gv_.recPhase != 0) { touchXY(t); return; }  // recording: the face is the XY pad
   if (!t.edgeDown) return;
-  int sc = layout::gridSceneAt(t.px, t.py);
+  int sc = lay::gridSceneAt(t.px, t.py);
   if (sc >= 0) {
     e_->gridScene(sc);
     static char b[12];
@@ -1140,7 +1210,7 @@ void App::touchGrid(const TouchEv& t) {
     return;
   }
   int tr, s;
-  if (!layout::gridCellAt(t.px, t.py, tr, s)) return;
+  if (!lay::gridCellAt(t.px, t.py, tr, s)) return;
   bool empty = gv_.kind[tr][s] == GK_NONE;
   if (clearArm_) {
     clearArm_ = false;
@@ -1185,6 +1255,7 @@ void App::updGrid(const EngineMeters&) {
   if (gv_.recPhase != 0) { m_.ringLabel[0] = "CANCEL"; }
 }
 
+#ifndef CW_UI_CORES3  // STEP / HARP / KALIMBA have no CoreS3 screen yet (they are not offered there)
 // ================================================================ STEP / HARP / KALIMBA
 // All three read the fingers themselves (two fingers are fine): pf_[] follows the touch points by id, each with its position in the
 // previous frame, so a handler sees "new finger" and "moved from .. to ..".
@@ -1492,5 +1563,10 @@ void App::updKal(const EngineMeters&) {
   m_.ringActive[1] = kalChord_ != 0;
   m_.ringActive[2] = kalSus_;
 }
+#endif  // !CW_UI_CORES3
+
+#ifdef CW_UI_CORES3
+#include "app/App_cores3.inc"  // the CoreS3 on-screen controls (top bar, rail, HOME, SETUP, HELP): part of this file on purpose
+#endif
 
 }  // namespace cw

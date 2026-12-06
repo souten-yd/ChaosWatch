@@ -18,6 +18,10 @@ constexpr int kAudioBuffers = 3;        // rotating render buffers (>= 3, see Au
 // Speaker master volume. M5Unified's gain is magnification * (master/255)^2 * ch/255 and the
 // StopWatch preset uses magnification 4, so 128 == unity gain for full-scale int16. The user
 // volume is applied inside the engine (Engine::setMasterVolume).
+// CoreS3 (CW_BOARD_CORES3): M5Unified.inl (_begin_spk, case board_M5StackCoreS3) sets magnification 4 as well, so the same
+// arithmetic holds and 128 is unity: gain = 4 * (112/255)^2 = 0.77 (-2.3 dB). The AW88298 amplifier is left at its full volume register
+// by M5Unified (_speaker_enabled_cb_cores3: reg 0x0C = 0x0064), and the CoreS3 speaker (1 W, small cavity) distorts near full scale
+// like the StopWatch's, so the same "a little under unity" value is the starting point (tune on the device: -DCW_SPK_MASTER=NNN).
 #ifndef CW_SPK_MASTER
 #define CW_SPK_MASTER 112   // 128 = unity; 112 = -2.4 dB: the small speaker / amplifier distorts near full scale (tune with -DCW_SPK_MASTER=NNN)
 #endif
@@ -53,6 +57,10 @@ constexpr uint32_t kLogPeriodMs = 5000;
 // IMU -> screen tilt mapping. The BMI270 mounting orientation relative to the panel is not
 // documented; adjust on hardware so that tilting the right edge down gives +x and tilting the
 // bottom edge down gives +y. ax/ay/az are in g.
+// CoreS3: the BMI270 axes are NOT remapped by M5Unified for this board (IMU_Class.inl only inverts the CoreS3's magnetometer Y/Z),
+// so ax / ay are the chip's own axes. Nothing in the library sources says how the chip sits relative to the 320x240 LCD, so the
+// default is the StopWatch rule (right edge down -> +x, bottom edge down -> +y) as a PROVISIONAL guess - to be corrected on the device
+// (flip a sign or swap ax / ay in these two macros, or build with -DCW_TILT_X=... -DCW_TILT_Y=...).
 #ifndef CW_TILT_X
 #define CW_TILT_X(ax, ay, az) (ax)
 #endif

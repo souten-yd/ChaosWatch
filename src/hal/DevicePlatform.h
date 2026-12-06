@@ -2,6 +2,9 @@
 #pragma once
 #include <Arduino.h>
 #include <Preferences.h>
+#ifdef CW_BOARD_CORES3
+#include <esp_partition.h>
+#endif
 #include "app/Platform.h"
 #include "MicRecorder.h"
 
@@ -46,6 +49,9 @@ class DevicePlatform : public cw::Platform {
   bool blobPending_ = false;
   uint32_t blobDueMs_ = 0;
   bool launchReq_ = false;
+#ifdef CW_BOARD_CORES3
+  const esp_partition_t* backPart_ = nullptr;  // the other OTA slot, when it holds a valid app (CoreS3)
+#endif
   static constexpr uint32_t kCoalesceMs = 400;  // wait for the burst of changes to end, then write once
 };
 

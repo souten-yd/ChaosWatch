@@ -227,6 +227,16 @@ struct UiModel {
   // battery
   int batteryPct = 100;
   bool charging = false;
+
+  // ---- CoreS3 native UI (ui/s3, 320x240). Filled only by the CW_UI_CORES3 build; the round UI never reads these. ----
+  uint8_t s3Panel = 0;        // 0 = play screen, 1 = HOME (mode picker)
+  uint8_t s3Held = 0;         // on-screen button under a finger right now (s3::Btn), 0 = none
+  uint8_t s3Last = 0;         // last on-screen button pressed + when (press / bounce animation)
+  uint32_t s3LastMs = 0;
+  uint8_t s3Page = 0;         // SETUP page (8 items per page)
+  bool fxArmed = false;       // FX latched: touches on the play surface drive the punch-in FX
+  int programCount = 0;       // number of sounds in the current mode ("05/36")
+  uint32_t touchDownMs = 0;   // when the current / last play-surface touch began (ripple)
 };
 
 }  // namespace cw

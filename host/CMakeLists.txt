@@ -16,7 +16,7 @@ if(CW_SANITIZE)
 endif()
 
 set(CORE ${CMAKE_CURRENT_SOURCE_DIR}/../lib/chaoscore/src)
-file(GLOB UI_SRC ${CORE}/ui/*.cpp)
+file(GLOB UI_SRC ${CORE}/ui/*.cpp ${CORE}/ui/s3/*.cpp)
 file(GLOB ENGINE_SRC ${CORE}/engine/*.cpp)
 file(GLOB APP_SRC ${CORE}/app/*.cpp)
 
@@ -24,6 +24,13 @@ add_library(chaoscore STATIC ${UI_SRC} ${ENGINE_SRC} ${APP_SRC})
 target_include_directories(chaoscore PUBLIC ${CORE} ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(chaoscore PRIVATE -Wall -Wextra)
 target_compile_definitions(chaoscore PUBLIC CW_HEADROOM_METER=1)  # host only: lets the headroom test compare the output level with the old output stage
+
+# The same core built the way the M5Stack CoreS3 firmware builds it (-DCW_UI_CORES3=1): App uses the 320x240 layout (ui/s3) and its
+# on-screen controls, renderUi() draws the CoreS3 picture. Only cores3_native links this one.
+add_library(chaoscore_s3 STATIC ${UI_SRC} ${ENGINE_SRC} ${APP_SRC})
+target_include_directories(chaoscore_s3 PUBLIC ${CORE} ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(chaoscore_s3 PRIVATE -Wall -Wextra)
+target_compile_definitions(chaoscore_s3 PUBLIC CW_HEADROOM_METER=1 CW_UI_CORES3=1)
 
 add_executable(ui_preview ui_preview.cpp)
 target_link_libraries(ui_preview chaoscore)
@@ -79,6 +86,9 @@ target_link_libraries(grid_load_demo chaoscore)
 add_executable(sample_demo sample_demo.cpp)
 target_link_libraries(sample_demo chaoscore)
 
+add_executable(cores3_native cores3_native.cpp)
+target_link_libraries(cores3_native chaoscore_s3)
+
 add_executable(app_sim app_sim.cpp)
 target_link_libraries(app_sim chaoscore)
 
@@ -100,6 +110,9 @@ add_test(NAME tile_budget COMMAND tile_budget)
 add_test(NAME organ_quality COMMAND organ_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME sound_library COMMAND library_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME features COMMAND features_demo)
+add_test(NAME cores3_native COMMAND cores3_native)
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/out/cores3)
+add_test(NAME cores3_preview COMMAND cores3_native preview ${CMAKE_CURRENT_BINARY_DIR}/out/cores3)
 add_test(NAME grid_audio_load COMMAND grid_load_demo)
 set_tests_properties(engine_smoke PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
 

@@ -340,6 +340,7 @@ static void hitmaps() {
   save(g, "hit_menu");
 }
 
+
 int main(int argc, char** argv) {
   if (argc < 2) { fprintf(stderr, "usage: ui_preview <outdir> [stills|anim|stats|sheet|all]\n"); return 2; }
   outdir = argv[1];

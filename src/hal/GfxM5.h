@@ -35,24 +35,37 @@ class GfxM5 : public cw::Gfx {
   // draws one band at a time; bandClose() pushes it into the panel framebuffer. Source of the copy: Panel_FrameBufferBase::writeImage
   // (M5GFX 0.3.1, Panel_FrameBufferBase.inl) - with rotation 0, no transparency and the same colour depth (both RGB565 2 bytes,
   // so `no_convert`) it is one memcpy per line into the PSRAM framebuffer, and it widens _range_mod like any other draw call.
-  bool initBand(lgfx::LovyanGFX& dst, void* mem, int px) {
-    if (!mem || px < 466 || dst.getColorDepth() != lgfx::rgb565_2Byte) return false;
+  //
+  // CoreS3 (SPI LCD, no framebuffer): dst is the LCD itself and bandClose() starts a DMA from the band (Panel_LCD::writeImage:
+  // sprite width == rectangle width -> one write_bytes() of the whole band = one contiguous DMA, 4 descriptors for 15 KB; Bus_SPI::writeBytes
+  // starts it and returns, the next SPI operation waits for SPI_USR). The DMA still reads the band after bandClose() returns, so a
+  // second band buffer (`mem2`) is drawn into while the first is sent; with one buffer bandOpen() waits for the DMA first (waitDMA).
+  // `px` is the capacity of each buffer. `px >= minPx`: the renderer needs at least one 466-pixel line on the StopWatch, one line of
+  // the picture on the CoreS3 (TileGfx::strips() checks the same limit).
+  bool initBand(lgfx::LovyanGFX& dst, void* mem, int px, void* mem2 = nullptr, bool async = false, int minPx = 466) {
+    if (!mem || px < minPx || dst.getColorDepth() != lgfx::rgb565_2Byte) return false;
     dst_ = &dst;
     spr_ = new lgfx::LGFX_Sprite(&dst);
     band_ = new GfxM5(*spr_);
-    bandMem_ = (uint8_t*)mem; bandPx_ = px;
+    bandMem_ = (uint8_t*)mem; bandMem2_ = (uint8_t*)mem2; bandPx_ = px; bandAsync_ = async;
     return true;
   }
+  // Where the band lands on the target, in addition to the picture origin (CoreS3: the canvas has origin 0, the LCD x offset is here).
+  void setBandOffset(int dx, int dy) { bdx_ = dx; bdy_ = dy; }
+  bool bandDoubleBuffered() const { return bandMem2_ != nullptr; }
   int bandPixels() const override { return bandMem_ ? bandPx_ : 0; }
   cw::Gfx* bandOpen(int x, int y, int w, int h) override {
     if (!bandMem_ || w < 1 || h < 1 || w * h > bandPx_) return nullptr;
-    spr_->setBuffer(bandMem_, w, h, 16);  // the buffer is ours (SpriteBuffer::Preallocated: never freed by M5GFX)
-    memset(bandMem_, 0, (size_t)w * h * 2);
+    uint8_t* mem = bandMem_;
+    if (bandMem2_) { cur_ ^= 1; if (cur_) mem = bandMem2_; }  // the other buffer may still be on its way to the LCD
+    else if (bandAsync_) dst_->waitDMA();                      // single buffer: the DMA must have read it before we draw again
+    spr_->setBuffer(mem, w, h, 16);  // the buffer is ours (SpriteBuffer::Preallocated: never freed by M5GFX)
+    memset(mem, 0, (size_t)w * h * 2);
     band_->setOrigin(-x, -y);
     bx_ = x; by_ = y;
     return band_;
   }
-  void bandClose() override { spr_->pushSprite(dst_, bx_ + ox_, by_ + oy_); }
+  void bandClose() override { spr_->pushSprite(dst_, bx_ + ox_ + bdx_, by_ + oy_ + bdy_); }
 
   uint32_t takeFlushUs() { uint32_t v = flushUs_; flushUs_ = 0; return v; }
   uint32_t takeFlushes() { uint32_t v = flushes_; flushes_ = 0; return v; }
@@ -87,7 +100,7 @@ class GfxM5 : public cw::Gfx {
     }
   }
 
- private:
+ protected:  // (GfxCanvasLcd derives from this)
   lgfx::LGFXBase& d_;
   int ox_ = 0, oy_ = 0;
   uint32_t flushUs_ = 0, flushes_ = 0;
@@ -95,6 +108,9 @@ class GfxM5 : public cw::Gfx {
   lgfx::LGFX_Sprite* spr_ = nullptr;
   GfxM5* band_ = nullptr;
   uint8_t* bandMem_ = nullptr;
+  uint8_t* bandMem2_ = nullptr;
+  bool bandAsync_ = false;
+  int cur_ = 0, bdx_ = 0, bdy_ = 0;
   int bandPx_ = 0, bx_ = 0, by_ = 0;
 };
 

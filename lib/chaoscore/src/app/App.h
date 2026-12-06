@@ -96,7 +96,7 @@ class App {
   void keyHoldStart(Key k);
   void keyHoldEnd(Key k);
   void ringPress(int idx);
-  void menuTap(int item);
+  void menuTap(int item, int dir = 1);  // dir: +1 next value, -1 previous (the round face only steps forward)
   void openMenu(bool open);
   void applyProgram();
   void toast(const char* t);
@@ -124,6 +124,7 @@ class App {
   bool touchWasDown_ = false;
   int touchStartRing_ = -1;
   int lastPad_ = -1;
+  int progDir_ = 1;         // direction of the "next sound" step (yellow tap): +1, or -1 for the CoreS3's "previous" button
   bool fxHeld_ = false;
   bool recording_ = false;
   uint32_t lastTrailMs_ = 0;
@@ -167,6 +168,18 @@ class App {
   uint32_t gridSaveMs_ = 0;
   GridView gv_ = {};
 
+#ifdef CW_UI_CORES3
+  // ---- M5Stack CoreS3 (320x240, touch only): on-screen controls, see app/App_cores3.inc and ui/s3/S3Layout.h ----
+  int s3Filter(const TouchPt* in, int n, TouchPt* out);  // takes the fingers on buttons / panels, returns the ones that play
+  void s3Press(int btn, int px, bool repeat);
+  void s3Update();
+  void s3Power();
+  struct S3Finger { bool on = false, seen = false, play = false; int id = 0; uint8_t btn = 0; };
+  S3Finger s3f_[4];
+  uint8_t s3Panel_ = 0, s3Held_ = 0, s3Last_ = 0, s3Page_ = 0;
+  int s3HeldX_ = 0;
+  uint32_t s3LastMs_ = 0, s3RepeatMs_ = 0, s3DownMs_ = 0;
+#endif
   // STEP: the pattern lives here (it is saved with the settings) and is mirrored into the engine
   uint8_t stepRow_[kNumSteps] = {};  // 0 = rest, 1..8 = row + 1
   int stepLen_ = 16;

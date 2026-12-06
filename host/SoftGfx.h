@@ -17,6 +17,8 @@ namespace cw {
 class SoftGfx : public Gfx {
  public:
   SoftGfx(int w, int h) : w_(w), h_(h), px_(w * h, 0), cx1_(w - 1), cy1_(h - 1) {}
+  // A copy keeps the picture only (the band work buffers belong to the original): for tests that collect screenshots in a vector.
+  SoftGfx(const SoftGfx& o) : Gfx(o), w_(o.w_), h_(o.h_), px_(o.px_), cx0_(o.cx0_), cy0_(o.cy0_), cx1_(o.cx1_), cy1_(o.cy1_) {}
   int width() const override { return w_; }
   int height() const override { return h_; }
   const uint16_t* pixels() const { return px_.data(); }

@@ -1,0 +1,9 @@
+# M5Stack CoreS3: 3 つのアプリの区画表（2026-12-06）。default_16MB.csv の app0 / app1 はそのまま、空の spiffs を ota_2 に変えた。
+# ota_0 = コンパニオン、ota_1 = 別のアプリ（SplashBox）、ota_2 = ChaosWatch（764KB）。nvs と otadata の位置も同じ。
+# Name,    Type, SubType, Offset,   Size
+nvs,       data, nvs,     0x9000,   0x5000
+otadata,   data, ota,     0xe000,   0x2000
+app0,      app,  ota_0,   0x10000,  0x640000
+app1,      app,  ota_1,   0x650000, 0x640000
+app2,      app,  ota_2,   0xc90000, 0x360000
+coredump,  data, coredump,0xff0000, 0x10000
