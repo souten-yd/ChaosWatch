@@ -9,7 +9,7 @@
 //                  tiles are grouped into a few rectangles and, for each rectangle, the stored calls are replayed with the target
 //                  clipped to it; calls outside the rectangle are skipped without touching the canvas. Every call that touches a
 //                  rectangle is replayed in its original order, so the pixels inside are exactly what a full redraw gives.
-//                  Otherwise (busy screens, first frame, buffer full, every 180th frame) `draw` runs once drawing directly.
+//                  Otherwise (busy screens, first frame, buffer full, every 180th frame - setFullEvery) `draw` runs once drawing directly.
 //   tileDirty(i) : which tiles differ from the previous frame (what the panel push needs).
 // Output is identical to a plain full redraw (host test `tile_cache` compares them pixel by pixel).
 #pragma once
@@ -22,6 +22,8 @@ namespace cw {
 
 class TileGfx : public Gfx {
  public:
+  // kTilesX / kTilesY / kTiles are the LARGEST picture (466x466, the StopWatch) and size the arrays; the picture actually drawn
+  // is w x h (constructor, default 466x466; the CoreS3 uses 320x240) = tilesX() x tilesY() tiles, stored row by row.
   static constexpr int kTile = 16, kTilesX = (466 + kTile - 1) / kTile, kTilesY = kTilesX, kTiles = kTilesX * kTilesY;
   enum Prim { P_SCREEN, P_PIXEL, P_LINE, P_RECT, P_RRECT, P_CIRCLE, P_TRI, P_ARC, P_COUNT };
   struct Stats {
@@ -36,7 +38,12 @@ class TileGfx : public Gfx {
     int dirtyTiles = 0;
   };
 
-  explicit TileGfx(Gfx& inner, uint32_t (*clock)() = nullptr) : in_(inner), clock_(clock) { memset(prev_, 0, sizeof prev_); }
+  explicit TileGfx(Gfx& inner, uint32_t (*clock)() = nullptr, int w = 466, int h = 466)
+      : in_(inner), clock_(clock), w_(w < 16 ? 16 : (w > 466 ? 466 : w)), h_(h < 16 ? 16 : (h > 466 ? 466 : h)),
+        tx_((w_ + kTile - 1) / kTile), ty_((h_ + kTile - 1) / kTile), nt_(tx_ * ty_), lastDirty_(nt_) { memset(prev_, 0, sizeof prev_); }
+  int tilesX() const { return tx_; }
+  int tilesY() const { return ty_; }
+  int tiles() const { return nt_; }
   ~TileGfx() {}
 
   // Command buffer for the recording pass (device: PSRAM). Without one, retained mode is off (every frame is a full draw).
@@ -45,9 +52,9 @@ class TileGfx : public Gfx {
 
   template <class F> void frame(F&& draw) {
     st_ = Stats();
-    for (int i = 0; i < kTiles; ++i) hash_[i] = 2166136261u;
+    for (int i = 0; i < nt_; ++i) hash_[i] = 2166136261u;
     mark_ = now();
-    bool two = cap_ > 0 && havePrev_ && lastDirty_ * 10 < kTiles * 6 && ++sinceFull_ < 180;
+    bool two = cap_ > 0 && havePrev_ && lastDirty_ * 10 < nt_ * 6 && ++sinceFull_ < fullEvery_;
     uint32_t t0 = now();
     ncmd_ = 0; overflow_ = false;
     if (two) {
@@ -61,21 +68,21 @@ class TileGfx : public Gfx {
         analyze();
         uint32_t t1 = now();
         st_.cmds = ncmd_;
-        if (st_.dirtyTiles * 10 > kTiles * 6) replay(0, 0, 465, 465, false);
+        if (st_.dirtyTiles * 10 > nt_ * 6) replay(0, 0, w_ - 1, h_ - 1, false);
         else if (st_.dirtyTiles > 0) replayDirty();
         st_.pass2Us = now() - t1;
       }
     }
     if (!two) {
       sinceFull_ = 0;
-      for (int i = 0; i < kTiles; ++i) hash_[i] = 2166136261u;
+      for (int i = 0; i < nt_; ++i) hash_[i] = 2166136261u;
       mode_ = M_FULL; st_.passes = 1;
       st_.pass1Us = st_.pass2Us = 0; st_.cmds = 0;
       in_.beginBatch();
       draw();
       flush(sec_);
       in_.endBatch();  // the device flushes the whole screen here
-      st_.pushPx = 466u * 466u; st_.pushRects = 1;
+      st_.pushPx = (uint32_t)w_ * (uint32_t)h_; st_.pushRects = 1;
       analyze();
     }
     memcpy(prev_, hash_, sizeof prev_);
@@ -85,6 +92,9 @@ class TileGfx : public Gfx {
   }
   bool tileDirty(int i) const { return dirty_[i]; }
   const Stats& stats() const { return st_; }
+  // Every n-th frame is drawn in full whatever changed (a safety net: 180 by default). A target where a full frame is expensive to
+  // send (SPI panel) may ask for a longer period.
+  void setFullEvery(int frames) { fullEvery_ = frames < 2 ? 2 : frames; }
   // Make the next frame a full redraw + full dirty (after something else drew on the target)
   void invalidate() { havePrev_ = false; }
 
@@ -95,7 +105,7 @@ class TileGfx : public Gfx {
   void onSection(int from, int to) override { (void)to; flush(from); }
 
   void fillScreen(uint16_t c) override {
-    if (rec(P_SCREEN, 0, 0, 466, 466, c, 0, 0, 0)) in_.fillScreen(c);
+    if (rec(P_SCREEN, 0, 0, w_, h_, c, 0, 0, 0)) in_.fillScreen(c);
   }
   void drawPixel(int x, int y, uint16_t c) override { if (rec(P_PIXEL, x, y, 1, 1, c, 0, 0, 0, x, y)) in_.drawPixel(x, y, c); }
   void drawLine(int x0, int y0, int x1, int y1, uint16_t c) override {
@@ -131,10 +141,10 @@ class TileGfx : public Gfx {
   uint32_t now() const { return clock_ ? clock_() : 0; }
   void flush(int sec) { uint32_t t = now(); if (clock_) st_.secUs[sec] += t - mark_; mark_ = t; }
   void analyze() {
-    int n = 0; bx0_ = kTilesX; by0_ = kTilesY; bx1_ = by1_ = -1;
-    for (int ty = 0; ty < kTilesY; ++ty)
-      for (int tx = 0; tx < kTilesX; ++tx) {
-        int i = ty * kTilesX + tx;
+    int n = 0; bx0_ = tx_; by0_ = ty_; bx1_ = by1_ = -1;
+    for (int ty = 0; ty < ty_; ++ty)
+      for (int tx = 0; tx < tx_; ++tx) {
+        int i = ty * tx_ + tx;
         bool d = !havePrev_ || hash_[i] != prev_[i];
         dirty_[i] = d;
         if (d) { ++n; if (tx < bx0_) bx0_ = tx; if (tx > bx1_) bx1_ = tx; if (ty < by0_) by0_ = ty; if (ty > by1_) by1_ = ty; }
@@ -145,8 +155,8 @@ class TileGfx : public Gfx {
   inline bool rec(int type, int x, int y, int w, int h, uint16_t col, int a, int b, int c, int v0 = 0, int v1 = 0, int v2 = 0, int v3 = 0, int v4 = 0,
                   int v5 = 0, float f0 = 0, float f1 = 0) {
     int x0 = x - 1 < 0 ? 0 : x - 1, y0 = y - 1 < 0 ? 0 : y - 1, x1 = x + w, y1 = y + h;  // 1 px margin for the rasteriser's edge pixels
-    if (x1 > 465) x1 = 465;
-    if (y1 > 465) y1 = 465;
+    if (x1 > w_ - 1) x1 = w_ - 1;
+    if (y1 > h_ - 1) y1 = h_ - 1;
     if (x1 < x0 || y1 < y0) return false;
     ++st_.calls[type];
     st_.area[type] += (uint32_t)((x1 - x0 + 1) * (y1 - y0 + 1));
@@ -165,7 +175,7 @@ class TileGfx : public Gfx {
     hh = (hh ^ (uint32_t)c) * 16777619u;
     int tx0 = x0 / kTile, tx1 = x1 / kTile, ty0 = y0 / kTile, ty1 = y1 / kTile;
     for (int ty = ty0; ty <= ty1; ++ty) {
-      uint32_t* row = hash_ + ty * kTilesX;
+      uint32_t* row = hash_ + ty * tx_;
       for (int tx = tx0; tx <= tx1; ++tx) row[tx] = (row[tx] ^ hh) * 16777619u;
     }
     if (mode_ == M_RECORD) {
@@ -192,31 +202,31 @@ class TileGfx : public Gfx {
   struct TR { int x0, y0, x1, y1; };  // in tiles
   int dirtyIn(const TR& r) const {
     int c = 0;
-    for (int ty = r.y0; ty <= r.y1; ++ty) for (int tx = r.x0; tx <= r.x1; ++tx) c += dirty_[ty * kTilesX + tx] ? 1 : 0;
+    for (int ty = r.y0; ty <= r.y1; ++ty) for (int tx = r.x0; tx <= r.x1; ++tx) c += dirty_[ty * tx_ + tx] ? 1 : 0;
     return c;
   }
-  bool rowClean(const TR& r, int ty) const { for (int tx = r.x0; tx <= r.x1; ++tx) if (dirty_[ty * kTilesX + tx]) return false; return true; }
-  bool colClean(const TR& r, int tx) const { for (int ty = r.y0; ty <= r.y1; ++ty) if (dirty_[ty * kTilesX + tx]) return false; return true; }
+  bool rowClean(const TR& r, int ty) const { for (int tx = r.x0; tx <= r.x1; ++tx) if (dirty_[ty * tx_ + tx]) return false; return true; }
+  bool colClean(const TR& r, int tx) const { for (int ty = r.y0; ty <= r.y1; ++ty) if (dirty_[ty * tx_ + tx]) return false; return true; }
   TR trim(const TR& r) const {
-    TR t = {kTilesX, kTilesY, -1, -1};
+    TR t = {tx_, ty_, -1, -1};
     for (int ty = r.y0; ty <= r.y1; ++ty) for (int tx = r.x0; tx <= r.x1; ++tx)
-      if (dirty_[ty * kTilesX + tx]) { if (tx < t.x0) t.x0 = tx; if (tx > t.x1) t.x1 = tx; if (ty < t.y0) t.y0 = ty; if (ty > t.y1) t.y1 = ty; }
+      if (dirty_[ty * tx_ + tx]) { if (tx < t.x0) t.x0 = tx; if (tx > t.x1) t.x1 = tx; if (ty < t.y0) t.y0 = ty; if (ty > t.y1) t.y1 = ty; }
     return t;
   }
  public:
   int clusterDirty(PixRect* out, int maxRects) const {
     static_assert(kTiles <= 1024, "label array");
     int lab[kTiles];
-    for (int i = 0; i < kTiles; ++i) lab[i] = dirty_[i] ? 0 : -1;
+    for (int i = 0; i < nt_; ++i) lab[i] = dirty_[i] ? 0 : -1;
     TR comp[64]; int nc = 0;
     int stack[kTiles];
-    for (int i = 0; i < kTiles && nc < 64; ++i) {
+    for (int i = 0; i < nt_ && nc < 64; ++i) {
       if (lab[i] != 0) continue;
       int sp = 0; stack[sp++] = i; lab[i] = 1;
-      TR r = {kTilesX, kTilesY, -1, -1};
+      TR r = {tx_, ty_, -1, -1};
       while (sp) {
         int t = stack[--sp];
-        int tx = t % kTilesX, ty = t / kTilesX;
+        int tx = t % tx_, ty = t / tx_;
         if (tx < r.x0) r.x0 = tx;
         if (tx > r.x1) r.x1 = tx;
         if (ty < r.y0) r.y0 = ty;
@@ -224,8 +234,8 @@ class TileGfx : public Gfx {
         for (int dy = -1; dy <= 1; ++dy)
           for (int dx = -1; dx <= 1; ++dx) {
             int nx = tx + dx, ny = ty + dy;
-            if (nx < 0 || ny < 0 || nx >= kTilesX || ny >= kTilesY) continue;
-            int ni = ny * kTilesX + nx;
+            if (nx < 0 || ny < 0 || nx >= tx_ || ny >= ty_) continue;
+            int ni = ny * tx_ + nx;
             if (lab[ni] == 0) { lab[ni] = 1; stack[sp++] = ni; }
           }
       }
@@ -233,11 +243,11 @@ class TileGfx : public Gfx {
     }
     TR work[96]; int nw = 0;
     for (int i = 0; i < nc; ++i) work[nw++] = comp[i];
-    for (int i = 0; i < kTiles; ++i)
+    for (int i = 0; i < nt_; ++i)
       if (lab[i] == 0) {  // more groups than we keep: one box around every changed tile
         PixRect all = {bx0_ * kTile, by0_ * kTile, (bx1_ + 1) * kTile - 1, (by1_ + 1) * kTile - 1};
-        if (all.x1 > 465) all.x1 = 465;
-        if (all.y1 > 465) all.y1 = 465;
+        if (all.x1 > w_ - 1) all.x1 = w_ - 1;
+        if (all.y1 > h_ - 1) all.y1 = h_ - 1;
         out[0] = all;
         return 1;
       }
@@ -270,10 +280,10 @@ class TileGfx : public Gfx {
       TR t = trim(done[i]);
       if (t.x1 < 0) continue;
       int x1 = (t.x1 + 1) * kTile - 1, y1 = (t.y1 + 1) * kTile - 1;
-      pr[n++] = {t.x0 * kTile, t.y0 * kTile, x1 > 465 ? 465 : x1, y1 > 465 ? 465 : y1};
+      pr[n++] = {t.x0 * kTile, t.y0 * kTile, x1 > w_ - 1 ? w_ - 1 : x1, y1 > h_ - 1 ? h_ - 1 : y1};
     }
     if (n > maxRects) {
-      PixRect all = {466, 466, -1, -1};
+      PixRect all = {w_, h_, -1, -1};
       for (int i = 0; i < n; ++i) {
         if (pr[i].x0 < all.x0) all.x0 = pr[i].x0;
         if (pr[i].y0 < all.y0) all.y0 = pr[i].y0;
@@ -322,6 +332,7 @@ class TileGfx : public Gfx {
   static_assert(sizeof(Cmd) <= kCmdBytes, "kCmdBytes too small");
   Gfx& in_;
   uint32_t (*clock_)();
+  int w_, h_, tx_, ty_, nt_;  // picture size in pixels / tiles
   Mode mode_ = M_FULL;
   Cmd* cmds_ = nullptr;
   int cap_ = 0, ncmd_ = 0;
@@ -329,7 +340,8 @@ class TileGfx : public Gfx {
   uint32_t hash_[kTiles], prev_[kTiles];
   bool dirty_[kTiles] = {};
   bool havePrev_ = false;
-  int lastDirty_ = kTiles, sinceFull_ = 0, bx0_ = 0, by0_ = 0, bx1_ = -1, by1_ = -1;
+  int fullEvery_ = 180;
+  int lastDirty_, sinceFull_ = 0, bx0_ = 0, by0_ = 0, bx1_ = -1, by1_ = -1;
   uint32_t mark_ = 0;
   Stats st_;
 };

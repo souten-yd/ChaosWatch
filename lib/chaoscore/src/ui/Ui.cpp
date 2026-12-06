@@ -5,10 +5,17 @@
 // statics in the UI are a sine lookup table (UiCore.cpp).
 #include "ui/Ui.h"
 #include "ui/UiThemes.h"
+#ifdef CW_UI_CORES3
+#include "ui/s3/S3Ui.h"
+#endif
 
 namespace cw {
 
 void renderUi(Gfx& g, const UiModel& m) {
+#ifdef CW_UI_CORES3
+  s3::render(g, m);  // M5Stack CoreS3: its own 320x240 picture (the round themes below are not linked in)
+  return;
+#endif
   ui::Frame f(g, m);
   if (m.overlay == Overlay::HELP) { ui::renderHelp(f); return; }
   switch (m.theme) {

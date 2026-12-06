@@ -1,9 +1,9 @@
 // ChaosWatch - display: the renderer draws straight into the panel framebuffer (see GfxM5.h); TileGfx decides what is redrawn.
 //
 // StopWatch (466x466 round AMOLED): GfxM5 draws into M5.Display's PSRAM framebuffer; TileGfx flushes one rectangle at a time.
-// CoreS3 (CW_BOARD_CORES3, 320x240 ILI9342C): the 466 picture is shrunk by cw::ScaledGfx into a 240x240 M5Canvas (GfxCanvasLcd),
-// TileGfx sits on top of ScaledGfx (its rectangles / hashes stay in 466 space), endBatch() pushes the changed rectangle to the LCD at
-// x = 40; the two 40 px key bands left / right are drawn straight onto the LCD by cw::rect::BandRenderer when their content changes.
+// CoreS3 (CW_BOARD_CORES3, 320x240 ILI9342C over SPI, no panel framebuffer): the CoreS3's own picture (ui/s3, 320x240) is drawn into a
+// 320x240 M5Canvas (GfxCanvasLcd); TileGfx (built for 320x240) finds the tiles that changed and endBatch() sends just that rectangle
+// to the LCD. A full screen is about 30 ms of SPI, so what a frame sends is what a frame costs.
 #pragma once
 #include <Arduino.h>
 #include <M5Unified.h>
@@ -11,8 +11,7 @@
 #include "gfx/TileGfx.h"
 #ifdef CW_BOARD_CORES3
 #include "GfxCanvasLcd.h"
-#include "gfx/ScaledGfx.h"
-#include "ui/RectLayout.h"
+#include "ui/s3/S3Layout.h"
 #endif
 
 namespace cwhal {
@@ -20,7 +19,7 @@ namespace cwhal {
 class DisplayHal {
  public:
 #ifdef CW_BOARD_CORES3
-  DisplayHal() : canvas_(&M5.Display), face_(canvas_, M5.Display, 40), scaled_(face_), tile_(scaled_, &clockUs), bands_(M5.Display) {}
+  DisplayHal() : canvas_(&M5.Display), face_(canvas_, M5.Display, 0), tile_(face_, &clockUs, cw::s3::kW, cw::s3::kH) {}
 #else
   DisplayHal() : raw_(M5.Display), tile_(raw_, &clockUs) {}
 #endif
@@ -35,8 +34,6 @@ class DisplayHal {
 #ifdef CW_BOARD_CORES3
   uint32_t takeFlushUs() { return face_.takeFlushUs(); }
   uint32_t takeFlushes() { return face_.takeFlushes(); }
-  // key bands: paints only when labels / lit state / held keys changed. heldMask: see cw::rect::Router::heldMask().
-  void drawBands(const cw::UiModel& m, uint8_t heldMask) { bands_.setOrigin(0, 0); bandR_.draw(bands_, m, heldMask); }
 #else
   // What the panel flush of the last frame cost (sum over the frame's flushes) and how many flushes / pixels it covered.
   uint32_t takeFlushUs() { return raw_.takeFlushUs(); }
@@ -48,10 +45,7 @@ class DisplayHal {
 #ifdef CW_BOARD_CORES3
   M5Canvas canvas_;
   GfxCanvasLcd face_;
-  cw::ScaledGfx scaled_;
   cw::TileGfx tile_;
-  GfxM5 bands_;
-  cw::rect::BandRenderer bandR_;
 #else
   GfxM5 raw_;
   cw::TileGfx tile_;

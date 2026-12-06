@@ -80,7 +80,7 @@ void setup() {
 
   Serial.println();
 #ifdef CW_BOARD_CORES3
-  Serial.println("ChaosWatch CW-01 (M5Stack CoreS3 port)");
+  Serial.println("ChaosWatch CW-01 (M5Stack CoreS3, native 320x240 UI)");
   if (M5.getBoard() != m5::board_t::board_M5StackCoreS3 && M5.getBoard() != m5::board_t::board_M5StackCoreS3SE) {
     Serial.printf("[boot] WARNING: board id %d is not M5StackCoreS3 (%d)\n", (int)M5.getBoard(),
                   (int)m5::board_t::board_M5StackCoreS3);
@@ -150,9 +150,6 @@ void loop() {
   tg.frame([&] { cw::renderUi(tg, snap); });
   uint32_t flushUs = g_display.takeFlushUs();  // the panel flushes happen inside frame(): one per redrawn rectangle
   uint32_t renderUs = micros() - tr - flushUs;  // drawing into the framebuffer (and recording) without the flush
-#ifdef CW_BOARD_CORES3
-  g_display.drawBands(snap, g_input.heldMask());  // key bands: painted only when their content changed
-#endif
   M5.update();
   g_input.pollFast(g_app);  // read the touch once more right after the push
   serviceShot();            // serial "shot" -> dump the LCD (tools/serial_shot.py); here, so it never races the drawing
@@ -189,7 +186,7 @@ void loop() {
           "underrun %lu maxRender %lu us maxGap %lu us | heap %u (min %u) int-dma %u | psram %u\n",
           g_fps, (unsigned long)(g_sumRenderUs / g_frames), (unsigned long)(g_sumPushUs / g_frames),
           (unsigned long)(g_sumPushRects / g_frames),
-          (unsigned long)(g_sumPushPx / g_frames / 1000), (unsigned long)(g_sumDirty / g_frames), 30 * 30,
+          (unsigned long)(g_sumPushPx / g_frames / 1000), (unsigned long)(g_sumDirty / g_frames), g_display.gfx().tiles(),
           (unsigned long)g_maxFrameUs, (unsigned long)g_audio.blocks(), (unsigned long)g_audio.underruns(),
           (unsigned long)g_audio.maxRenderUs(), (unsigned long)g_audio.maxGapUs(), (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
           (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL), (unsigned)ESP.getFreePsram());

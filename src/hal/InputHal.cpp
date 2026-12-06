@@ -39,9 +39,9 @@ void InputHal::poll(cw::App& app, uint32_t nowMs) {
 // reading while two fingers are down - M5GFX Touch_CST816S treats a count > 1 as a bad read).
 void InputHal::pollTouch(cw::App& app) {
 #ifdef CW_BOARD_CORES3
-  // CoreS3: FT6336 (M5GFX Touch_FT5x06, x 0..319 / y 0..239 = LCD pixels, 2 points). The key bands and the dial's edge cells are
-  // handled by cw::rect::Router: dial touches in picture coordinates, bezel cells as touches at the ring button centres, A / B keys.
-  cw::rect::RawPt raw[2];
+  // CoreS3: FT6336 (M5GFX Touch_FT5x06, x 0..319 / y 0..239 = LCD pixels = the picture's own coordinates, 2 points). The App sorts the
+  // fingers itself (App::s3Filter: on-screen buttons and panels vs the play surface, see ui/s3/S3Layout.h).
+  cw::App::TouchPt pts[2];
   int n = 0;
   if (touchOk_) {
     int count = M5.Touch.getCount();
@@ -49,10 +49,14 @@ void InputHal::pollTouch(cw::App& app) {
     for (int i = 0; i < count && n < 2; ++i) {
       const auto& d = M5.Touch.getDetail(i);
       if (!d.isPressed()) continue;
-      raw[n++] = {(int)d.id, (int)d.x, (int)d.y};
+      int x = (int)d.x, y = (int)d.y;
+      pts[n].id = d.id;
+      pts[n].x = x < 0 ? 0 : (x > 319 ? 319 : x);
+      pts[n].y = y < 0 ? 0 : (y > 239 ? 239 : y);
+      ++n;
     }
   }
-  router_.feed(app, raw, n);
+  app.onTouches(pts, n);
   return;
 #else
   cw::App::TouchPt pts[2];
@@ -77,7 +81,7 @@ void InputHal::pollTouch(cw::App& app) {
 }
 
 void InputHal::pollKeys(cw::App& app) {
-#ifndef CW_BOARD_CORES3  // CoreS3 has no A / B buttons: the yellow / blue bands are the keys (Router). BtnPWR = AXP2101 key
+#ifndef CW_BOARD_CORES3  // CoreS3 has no A / B buttons: everything is on the screen (ui/s3). BtnPWR = AXP2101 key = HOME / back
   if (M5.BtnA.wasPressed()) app.onKey(cw::Key::A, true);
   if (M5.BtnA.wasReleased()) app.onKey(cw::Key::A, false);
   if (M5.BtnB.wasPressed()) app.onKey(cw::Key::B, true);

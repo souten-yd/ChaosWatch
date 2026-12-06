@@ -17,17 +17,17 @@ bool DisplayHal::begin() {
   M5.Display.fillScreen(TFT_BLACK);
 
 #ifdef CW_BOARD_CORES3
-  // 240x240 RGB565 canvas for the shrunk picture: internal RAM first (the drawing is read-modify-write heavy), PSRAM if that fails.
+  // 320x240 RGB565 canvas (153.6 KB) for the CoreS3 picture: internal RAM first (faster to draw into), PSRAM if there is no such block.
   canvas_.setColorDepth(16);
   canvas_.setPsram(false);
-  bool inInternal = canvas_.createSprite(240, 240) != nullptr;
+  bool inInternal = canvas_.createSprite(cw::s3::kW, cw::s3::kH) != nullptr;
   if (!inInternal) {
     canvas_.setPsram(true);
-    if (!canvas_.createSprite(240, 240)) Serial.println("[disp] 240x240 canvas alloc FAILED");
+    if (!canvas_.createSprite(cw::s3::kW, cw::s3::kH)) Serial.println("[disp] 320x240 canvas alloc FAILED");
   }
   canvas_.fillScreen(TFT_BLACK);
   ox_ = oy_ = 0;
-  bandR_.invalidate();
+  tile_.setFullEvery(1800);  // a forced full redraw costs a 30 ms SPI push here: once a minute is enough as a safety net
 #else
   // Center the 466x466 picture on the panel (M5GFX: 468x468 with x offset 6).
   ox_ = (M5.Display.width() - kCanvasW) / 2;
@@ -50,8 +50,9 @@ bool DisplayHal::begin() {
     Serial.println("[disp] retained mode OFF (build switch CW_RETAINED=0): every frame is drawn in full");
   }
 #ifdef CW_BOARD_CORES3
-  Serial.printf("[disp] CoreS3 panel %dx%d, picture %dx%d shrunk x%.3f into a 240x240 canvas (%s) pushed at x=40, key bands left / right\n",
-                (int)M5.Display.width(), (int)M5.Display.height(), kCanvasW, kCanvasH, (double)cw::rect::kScale, inInternal ? "internal RAM" : "PSRAM");
+  Serial.printf("[disp] CoreS3 panel %dx%d, native %dx%d picture in a canvas (%s), %d x %d tiles, changed rectangles are sent over SPI\n",
+                (int)M5.Display.width(), (int)M5.Display.height(), cw::s3::kW, cw::s3::kH, inInternal ? "internal RAM" : "PSRAM",
+                tile_.tilesX(), tile_.tilesY());
 #else
   Serial.printf("[disp] panel %dx%d, picture %dx%d at (%d,%d), drawn straight into the panel framebuffer\n", (int)M5.Display.width(),
                 (int)M5.Display.height(), kCanvasW, kCanvasH, ox_, oy_);

@@ -11,10 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
-#include "Png.h"
 #include "SoftGfx.h"
-#include "gfx/ScaledGfx.h"
-#include "ui/RectLayout.h"
 #include "app/UiModel.h"
 #include "ui/Ui.h"
 #include "ui/UiCore.h"
@@ -344,59 +341,6 @@ static void hitmaps() {
 }
 
 
-// CoreS3 composite (320x240): the real UI shrunk by ScaledGfx into the 240x240 middle + the two key bands (RectLayout) = what the
-// LCD shows. PNGs (no Python needed): <outdir>/cores3_<theme>_<scene>.png and a contact sheet of the main scenes.
-static void savePng(const SoftGfx& g, const std::string& name) {
-  std::vector<uint8_t> rgb;
-  g.toRGB(rgb, false);
-  std::string p = outdir + "/" + name + ".png";
-  if (!writePng(p.c_str(), g.width(), g.height(), rgb)) { fprintf(stderr, "cannot write %s\n", p.c_str()); exit(1); }
-}
-
-static void cores3Frame(SoftGfx& lcd, UiModel& m, uint8_t held) {
-  SoftGfx face(240, 240);
-  ScaledGfx sg(face);
-  face.fillScreen(0);
-  renderUi(sg, m);
-  lcd.fillScreen(0);
-  for (int y = 0; y < 240; ++y)
-    for (int x = 0; x < 240; ++x) lcd.drawPixel(rect::kFaceX + x, y, face.pixels()[y * 240 + x]);
-  rect::BandRenderer br;
-  br.draw(lcd, m, held);
-}
-
-static void cores3() {
-  SoftGfx lcd(320, 240);
-  UiModel m;
-  char name[96];
-  for (int th = 0; th < (int)Theme::COUNT; ++th)
-    for (int sc = 0; sc < SC_COUNT; ++sc) {
-      fillModel(m, (Theme)th, Motion::SMOOTH, (Scene)sc, 12140 + sc * 977);
-      cores3Frame(lcd, m, 0);
-      snprintf(name, sizeof name, "cores3_%s_%s", kThemeNames[th], kSceneNames[sc]);
-      savePng(lcd, name);
-    }
-  // held keys / edge cells (A held + 9 o'clock held)
-  fillModel(m, Theme::NEON, Motion::SMOOTH, SC_KAOS, 12140);
-  cores3Frame(lcd, m, 16 | 8);
-  savePng(lcd, "cores3_held_a_9h");
-  // contact sheets: main scenes (rows) x 5 themes (columns), themes 0..4 and 5..9
-  static const Scene main[] = {SC_KAOS, SC_PADS, SC_PIANO, SC_GUITAR, SC_GRID, SC_SAMPLE, SC_MENU};
-  const int nS = (int)(sizeof main / sizeof main[0]);
-  for (int page = 0; page < 2; ++page) {
-    SoftGfx sh(320 * 5, 240 * nS);
-    for (int r = 0; r < nS; ++r)
-      for (int c = 0; c < 5; ++c) {
-        fillModel(m, (Theme)(page * 5 + c), Motion::SMOOTH, main[r], 12140 + main[r] * 977);
-        cores3Frame(lcd, m, 0);
-        for (int y = 0; y < 240; ++y)
-          for (int x = 0; x < 320; ++x) sh.drawPixel(c * 320 + x, r * 240 + y, lcd.pixels()[y * 320 + x]);
-      }
-    snprintf(name, sizeof name, "cores3_sheet_%d", page + 1);
-    savePng(sh, name);
-  }
-}
-
 int main(int argc, char** argv) {
   if (argc < 2) { fprintf(stderr, "usage: ui_preview <outdir> [stills|anim|stats|sheet|all]\n"); return 2; }
   outdir = argv[1];
@@ -405,6 +349,5 @@ int main(int argc, char** argv) {
   if (what == "anim" || what == "all") anim();
   if (what == "sheet" || what == "all") { sheet(); hitmaps(); }
   if (what == "stats" || what == "all") stats();
-  if (what == "cores3") cores3();
   return 0;
 }

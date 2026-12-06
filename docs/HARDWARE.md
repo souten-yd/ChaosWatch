@@ -145,21 +145,54 @@ device then waits in download mode. Upload again, then press reset or power-cycl
 | Power key | `BtnPWR` only reports click/hold (from the PMIC), not raw edges. A click is delivered to the App as DOWN+UP in the same frame. A long hold is handled by the PMIC (power off). |
 | Audio underruns | `[stat] underrun` counts times the speaker queue was empty. If it rises, increase `kSpeakerDmaBufCount` or check `maxRender` (must stay well below 8000 µs per 256-sample block). |
 
-## 11. M5Stack CoreS3 port (`pio run -e m5stack-cores3`, `-DCW_BOARD_CORES3=1`)
+## 11. M5Stack CoreS3 (`pio run -e m5stack-cores3`, `-DCW_BOARD_CORES3=1 -DCW_UI_CORES3=1`)
 
-Same engine / app / UI; only the HAL differs (M5Unified 0.3.1 sources: `M5Unified.inl` board tables, `M5GFX.cpp` `Panel_M5StackCoreS3_T`, `Touch_M5StackCoreS3`).
+Same engine and App; the HAL differs and the screen is the CoreS3's own (320×240, touch only) (M5Unified 0.3.1 sources: `M5Unified.inl` board tables, `M5GFX.cpp` `Panel_M5StackCoreS3_T`, `Touch_M5StackCoreS3`).
 
 | Item | CoreS3 |
 |---|---|
 | Display | ILI9342C 320×240 SPI (no panel framebuffer, MISO shared on GPIO35, readable → `shot` works); touch FT6336 (M5GFX `Touch_FT5x06`), 2 points, x 0..319 / y 0..239 |
 | Memory | ESP32-S3, 8 MB **QSPI** PSRAM (`qio_qspi`, not OPI), 16 MB flash, `default_16MB.csv` (app0 0x10000 / app1 0x650000 each 0x640000) |
 | Audio | AW88298 speaker (I2S1, BCK 34 / WS 33 / DOUT 13, magnification 4), ES7210 mic (I2S1 too, DIN 14) → speaker and mic share the I2S port, so `MicRecorder`'s speaker-end → mic-begin → speaker-begin sequence is required (and is what it does) |
-| Keys | no A / B buttons: yellow / blue bands on the touch screen; power key = AXP2101 `getPekPress` → `BtnPWR.wasClicked()` → `Key::PWR` |
+| Keys | no A / B buttons and no bezel: everything is on the screen (below); power key = AXP2101 `getPekPress` → `BtnPWR.wasClicked()` → `Key::PWR` = HOME / back |
 | Haptics / LED | none (`vibrate()` is a no-op, the M5PM1 LED call is StopWatch-only) |
 | IMU | BMI270; axes not remapped by M5Unified (tilt sign is a provisional default, see `HalConfig.h`) |
 
-Picture: the 466 picture is shrunk by `gfx/ScaledGfx.h` (s = 240/410, the 410 px square around the centre) into a 240×240 canvas and
-pushed to the LCD at x = 40 (`src/hal/GfxCanvasLcd.h`); TileGfx works unchanged in 466 space. The two 40 px bands hold the four bezel
-buttons (2 per side) and the A / B keys (`ui/RectLayout.h`, tests `host/cores3_test.cpp`). Preview: `ui_preview <dir> cores3`.
+### Screen and controls (`CW_UI_CORES3`)
+
+The watch picture is not used. `lib/chaoscore/src/ui/s3/` holds a 320×240 layout (`S3Layout.h`: every hit-test the App needs, same
+names as `ui::layout`) and its renderer (`S3Render.cpp` toolkit / bar / rail, `S3Modes.cpp` six play surfaces, `S3Panels.cpp` HOME /
+SETUP / HELP / REC). `App.cpp` picks the layout at compile time (`namespace lay`), `renderUi()` forwards to `s3::render()`, and
+`app/App_cores3.inc` turns touches on the on-screen controls into the same actions the watch's keys and bezel trigger.
+
+```
+ 0        48   88        192  232  276  320
+ +--------+----+----------+----+----+----+   0
+ | FACE   | <  |  sound   | >  | FX | REC|        top bar, 40 px
+ +----+---+----+----------+----+----+----+  40
+ | S0 |                                  |
+ | S1 |        play surface              |        rail 44 px: the mode's four soft buttons (the watch's bezel buttons)
+ | S2 |        276 x 200                 |
+ | S3 |                                  |
+ +----+----------------------------------+ 240
+```
+
+| Watch | CoreS3 |
+|---|---|
+| blue tap (next mode) | FACE → HOME panel: six mode tiles, SETUP, HELP |
+| yellow tap (next sound) | `<` `>` (both directions, repeat while held; the name is a button too) |
+| hold yellow + drag (punch-in FX) | FX latches; the surface drives the FX until FX is tapped again |
+| hold blue (sample the mic) | REC starts; a tap anywhere (or the power key, or 6 s) stops |
+| bezel 12 / 3 / 6 / 9 | rail S0..S3 |
+| yellow + blue (settings) | HOME → SETUP: 2 × 4 cells per page, left 60 px of a cell = value down, the rest = up |
+
+A finger belongs to what it started on (`App::s3Filter`): fingers that start on a button never play, fingers on the surface (max 2)
+go on to the mode. All targets are at least 40 px (5 mm); the FULL piano's white keys are 39 px. Two skins: NIGHT / DAY (SETUP → THEME).
+
+Drawing: a 320×240 RGB565 `M5Canvas` (internal RAM, PSRAM fallback) behind `GfxCanvasLcd`, `TileGfx(…, 320, 240)` on top (20 × 15
+tiles); a frame sends only the changed rectangle over SPI (full screen ≈ 30 ms). The renderer is built for that: animated things have
+fixed places (spectrum blocks, loop lamps, step lamps), glows fade in steps. `host/cores3_native.cpp` measures it (`ctest -R cores3`):
+playing sends 4–34 % of the screen per frame on average. Previews: `cores3_native preview <dir>`.
+
 "Back" = boot the other OTA slot (`DevicePlatform::returnToLauncher`) when it holds a valid app.
 Screen grab for checks: `tools/serial_shot.py /dev/ttyACM0 out.png` (sends `shot`, works on both boards).

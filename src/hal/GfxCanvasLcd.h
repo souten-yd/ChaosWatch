@@ -1,7 +1,7 @@
-// ChaosWatch - cw::Gfx that draws into a 240x240 RGB565 M5Canvas and, at endBatch(), sends only the batch's clip rectangle to the
-// LCD (M5Stack CoreS3, ILI9342C over SPI; there is no panel framebuffer behind M5.Display, so every flush is a real SPI transfer).
-// ScaledGfx (466 -> 240) sits on top of this, TileGfx on top of that: TileGfx's rectangles arrive here as setClip() (scaled, 1 px
-// wider) + endBatch(). Drawing goes to the canvas through GfxM5 (origin 0); the push is
+// ChaosWatch - cw::Gfx that draws into an RGB565 M5Canvas (the CoreS3's 320x240 picture) and, at endBatch(), sends only the batch's
+// clip rectangle to the LCD (M5Stack CoreS3, ILI9342C over SPI; there is no panel framebuffer behind M5.Display, so every flush is a
+// real SPI transfer). TileGfx sits on top: its changed rectangles arrive here as setClip() + endBatch(); a full redraw has no clip and
+// sends the whole canvas. Drawing goes to the canvas through GfxM5 (origin 0); the push is
 //   lcd.startWrite(); lcd.setClipRect(dx + x, y, w, h); canvas.pushSprite(&lcd, dx, 0); lcd.clearClipRect(); lcd.endWrite();
 // (LGFXBase::pushImage clips against the destination's clip rectangle, LGFXBase.cpp pushImage()).
 #pragma once
