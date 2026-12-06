@@ -136,3 +136,11 @@ except GRID recording, which uses it as the XY instrument (yellow tap in GRID = 
 - サンプルの組は 2 枚のバッファの片方で合成して差し替える（`Engine::setSamplePreset`、UI タスク側）。
 - `renderPlay` は画面を塗らない（呼ぶ側のテーマが塗る）。`Gfx::drawRoundRect` で枠を輪郭だけにした。
 - 実機: タイル差分の送り・描画中のタッチ読み取り・DMA 6 本（`src/hal/`）。実機の確認が要る。
+
+
+## STEP / HARP / KALIMBA（新しい演奏モード 3 種）
+
+- **STEP**: 16 区画 × 8 行の円形シーケンサ。エンジンは 12 tick = 16 分音符で `stepPat[16]` を走査（C_STEPSET / C_STEPPLAY / C_STEPLEN / C_STEPNOTE）。音は現在の KAOS プログラム。手は 1 ステップごとに動くので変わるタイルは細い針と縁の点だけ。
+- **HARP**: 12 弦。`GtrString::exciteHarp`（Karplus-Strong・T60 3.6 秒 / SUS 9 秒）。スワイプは前フレームとの x 区間をまたいだ弦を順に弾く。CHORD は I→IV→V→vi を順に、黄で全音階と切替。内部 RAM を約 24KB 使う（実機で確認）。
+- **KALIMBA**: 最低音が最長で中央、高音は右左交互。KT_KALIMBA（非整数倍音 1:6.27:17.55 とわずかな揺れ）と KT_MARIMBA。
+- 当たり判定は piano_hit と同じ考え（`host/plays_hit.cpp`）。設定は V5 に版上げし V4 以前も読む。タイルの統計は `host/tile_demo.cpp` が場面ごとに出す。

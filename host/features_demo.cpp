@@ -123,7 +123,7 @@ int main(int argc, char** argv) {
     CHECK(r.app.model().overlay == Overlay::MENU && r.rowOf("HELP") == 0);
     r.selectRow(r.rowOf("HELP")); r.tapSel();
     const UiModel& m = r.app.model();
-    CHECK(m.overlay == Overlay::HELP && m.helpPage == (int)Mode::GUITAR && m.helpPages == 7);
+    CHECK(m.overlay == Overlay::HELP && m.helpPage == (int)Mode::GUITAR && m.helpPages == 10);
     CHECK(!strcmp(m.helpTitle, "GUITAR") && m.helpLineCount >= 6);
     for (int i = 0; i < m.helpLineCount; ++i) CHECK(strlen(m.helpLine[i]) <= 22);
     r.app.onKey(Key::A, true); r.app.onKey(Key::A, false); r.run(0.05f);
@@ -139,7 +139,7 @@ int main(int argc, char** argv) {
     // nothing reaches the engine: touching inside HELP plays no note
     CHECK(r.app.model().note < 0);
     // every theme draws every real help page (PPM files when an output folder is given)
-    for (int pg = 0; pg < 7; ++pg) {
+    for (int pg = 0; pg < 10; ++pg) {
       while (r.app.model().helpPage != pg) { r.app.onKey(Key::A, true); r.app.onKey(Key::A, false); r.run(0.05f); }
       for (int th = 0; th < (int)Theme::COUNT; ++th) {
         UiModel mm = r.app.model(); mm.theme = (Theme)th;

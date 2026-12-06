@@ -40,6 +40,15 @@ target_link_libraries(play_demo chaoscore)
 add_executable(piano_hit piano_hit.cpp)
 target_link_libraries(piano_hit chaoscore)
 
+add_executable(plays_demo plays_demo.cpp)
+target_link_libraries(plays_demo chaoscore)
+
+add_executable(plays_preview plays_preview.cpp)
+target_link_libraries(plays_preview chaoscore)
+
+add_executable(plays_hit plays_hit.cpp)
+target_link_libraries(plays_hit chaoscore)
+
 add_executable(features_demo features_demo.cpp)
 target_link_libraries(features_demo chaoscore)
 
@@ -73,6 +82,8 @@ add_test(NAME party_preset COMMAND party_demo ${CMAKE_CURRENT_BINARY_DIR}/out/au
 add_test(NAME sample_sets COMMAND sample_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME play_modes COMMAND play_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
 add_test(NAME piano_hit COMMAND piano_hit)
+add_test(NAME new_plays COMMAND plays_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)
+add_test(NAME plays_hit COMMAND plays_hit)
 add_test(NAME headroom COMMAND headroom_demo)
 add_test(NAME tile_cache COMMAND tile_demo)
 add_test(NAME organ_quality COMMAND organ_demo ${CMAKE_CURRENT_BINARY_DIR}/out/audio)

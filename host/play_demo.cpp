@@ -212,7 +212,7 @@ int main(int argc, char** argv) {
     r.init();
     r.run(0.3f);
     CHECK(r.m().mode == Mode::KAOS);
-    static const Mode order[] = {Mode::PADS, Mode::SAMPLE, Mode::PIANO, Mode::GUITAR, Mode::GRID, Mode::KAOS};
+    static const Mode order[] = {Mode::PADS, Mode::SAMPLE, Mode::PIANO, Mode::GUITAR, Mode::GRID, Mode::STEP, Mode::HARP, Mode::KALIMBA, Mode::KAOS};
     for (Mode md : order) { r.blue(); CHECK(r.m().mode == md); }
     // menu: PIANO off -> skipped by the blue key, saved, restored
     r.chord();
@@ -416,7 +416,7 @@ int main(int argc, char** argv) {
             e.gtrPluck(s, midi, 0.8f, 0, 0);
             for (int i = 0; i < 40; ++i) { e.render(b, kBlock); a.insert(a.end(), b, b + kBlock); }
             double want = 440.0 * pow(2.0, (midi - 69) / 12.0);
-            double got = freqByAutocorr(a, 1500, 4096, want * 0.8, want * 1.25);
+            double got = freqByAutocorr(a, 1000, 4096, want * 0.8, want * 1.25);  // 1000 + 4096 <= 5120 samples (the old 1500 read past the end of the buffer: the result depended on the heap)
             if (fabs(got / want - 1) > 0.012) { ++bad; printf("  string %d fret %d tone %d: %.1f Hz want %.1f\n", s, fret, tn, got, want); }
             for (int i = 0; i < 80; ++i) e.render(b, kBlock);
             e.gtrDamp();

@@ -156,7 +156,7 @@ int main(int argc, char** argv) {
     }
 
     // ---- menu: confirmation, preset, clears ----
-    for (int i = 0; i < 5; ++i) { r.app.onKey(Key::B, true); r.app.onKey(Key::B, false); r.run(0.1f); }  // SAMPLE, PIANO, GUITAR, GRID, KAOS
+    for (int i = 0; i < 12 && r.app.model().mode != Mode::KAOS; ++i) { r.app.onKey(Key::B, true); r.app.onKey(Key::B, false); r.run(0.1f); }  // the blue key walks every mode and returns to KAOS
     CHECK(r.app.model().mode == Mode::KAOS);
     r.chord();
     CHECK(r.app.model().overlay == Overlay::MENU);
@@ -240,7 +240,7 @@ int main(int argc, char** argv) {
     r.init();
     r.chord();
     CHECK(r.rowOf("LAUNCHER") < 0);
-    CHECK(r.app.model().menuCount == 21);
+    CHECK(r.app.model().menuCount == 24);
   }
 
   printf(g_fail ? "party_demo: %d FAILED\n" : "party_demo: all passed\n", g_fail);

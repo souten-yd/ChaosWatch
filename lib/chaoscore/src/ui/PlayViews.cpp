@@ -20,6 +20,8 @@ void rframe(Gfx& g, float x, float y, float w, float h, int r, Col c, Col inner)
   g.drawRoundRect(ix, iy, iw, ih, r, c);
   if (iw > 4 && ih > 4) g.drawRoundRect(ix + 1, iy + 1, iw - 2, ih - 2, r > 1 ? r - 1 : r, c);
 }
+// always quantized (also in SMOOTH motion): a flash that fades in 3 steps redraws its tiles 3 times instead of every frame
+inline float qz(float v, int levels) { return floorf(v * levels + 0.5f) / (float)levels; }
 const char* const kTrackNames[5] = {"DRUMS", "BASS", "CHORD", "MELODY", "SAMPLE"};
 const char kSceneLetter[4][2] = {"A", "B", "C", "D"};
 
@@ -211,6 +213,117 @@ void grid(const Frame& f, const PlayPal& p) {
   if (b[0]) pixText(g, CX, 380, b, 2, f.blink(500) ? p.trk[3] : p.dim, 0);
 }
 
+// ------------------------------------------------------------------------ STEP
+// 16 sectors (12 o'clock, clockwise) x 8 pitch rows (low = near the hub). Static grid + the placed notes; the only thing that
+// moves is the thin hand and the lit cells of the current step, and both change only when the step changes (~8 times a second at
+// 124 BPM), so most frames leave every tile untouched.
+// A long diagonal line is two big triangles whose bounding boxes cover many tiles; drawn as short pieces it only touches the tiles it
+// really crosses. Used by the moving hand (and, to keep the clipped redraws small, by the static sector lines).
+void radial(Gfx& g, float deg, float r0, float r1, float w, Col c) {
+  int n = (int)((r1 - r0) / 20.f) + 1;
+  for (int i = 0; i < n; ++i) {
+    V2 a = polar(r0 + (r1 - r0) * i / n, deg), b = polar(r0 + (r1 - r0) * (i + 1) / n, deg);
+    wline(g, a.x, a.y, b.x, b.y, w, c);
+  }
+}
+Col stepRowCol(const PlayPal& p, int row) { return mix(p.trk[1], p.trk[3], row * (1.f / 7.f)); }
+void stepView(const Frame& f, const PlayPal& p) {
+  Gfx& g = f.g; const UiModel& m = f.m;
+  const int len = m.stepLen == 8 ? 8 : 16;
+  const Col off = mix(p.bg, p.line, 0.45f);
+  // grid: row circles + sector lines (the second half is dimmed when only 8 steps are used)
+  for (int k = 0; k <= kStepRows; ++k) circ(g, CX, CY, (float)(layout::kStepHubR + k * layout::kStepRowH), k == 0 || k == kStepRows ? p.line : off);
+  for (int s = 0; s < 16; ++s) {
+    radial(g, layout::stepStartDeg(s), (float)layout::kStepHubR, (float)(layout::kStepHubR + kStepRows * layout::kStepRowH), 1, s % 4 == 0 ? p.line : off);
+  }
+  // cell dots + placed notes
+  const int cur = m.stepPlaying ? m.stepPos : -1;
+  for (int s = 0; s < 16; ++s) {
+    float am = layout::stepStartDeg(s) + layout::kStepDeg * 0.5f;
+    bool used = s < len;
+    for (int r = 0; r < kStepRows; ++r) {
+      float rm = layout::kStepHubR + (r + 0.5f) * layout::kStepRowH;
+      bool on = m.stepRow[s] == r + 1;
+      if (on) {
+        float a0 = layout::stepStartDeg(s) + 1.4f, a1 = layout::stepStartDeg(s) + layout::kStepDeg - 1.4f;
+        float r0 = rm - layout::kStepRowH * 0.5f + 1.5f, r1 = rm + layout::kStepRowH * 0.5f - 1.5f;
+        Col c = !used ? mix(p.bg, stepRowCol(p, r), 0.35f) : (s == cur ? mix(stepRowCol(p, r), p.hot, 0.85f) : stepRowCol(p, r));
+        arcFill(g, CX, CY, r0, r1, a0, a1, c);
+      } else if (used) {
+        V2 c = polar(rm, am);
+        disc(g, c.x, c.y, 1.5f, mix(p.bg, p.dim, 0.5f));
+      }
+    }
+  }
+  // the hand (thin) + a lamp on the rim
+  if (cur >= 0) {
+    float a0 = layout::stepStartDeg(cur), am = a0 + layout::kStepDeg * 0.5f;
+    radial(g, am, (float)layout::kStepHubR + 2.f, 190.f, 2, p.hot);
+    arcFill(g, CX, CY, 191.f, 199.f, a0 + 1.5f, a0 + layout::kStepDeg - 1.5f, p.hot);
+  }
+  // hub: sound name, tempo, state
+  disc(g, CX, CY, (float)layout::kStepHubR - 6.f, p.panel);
+  circ(g, CX, CY, (float)layout::kStepHubR - 6.f, p.line);
+  pixText(g, CX, CY - 15.f, m.programName ? m.programName : "", 1.5f, p.trk[0], 0);
+  char b[16];
+  snprintf(b, sizeof b, "%d", (int)(m.bpm + 0.5f));
+  pixText(g, CX, CY - 2.f, b, 2, p.ink, 0);
+  pixText(g, CX, CY + 14.f, m.stepPlaying ? "PLAY" : "STOP", 1.5f, m.stepPlaying ? p.hot : p.dim, 0);
+}
+
+// ------------------------------------------------------------------------ HARP
+// 12 strings across the face, the circle cuts the outer ones short. A plucked string lights up in 3 steps (no wobble: a vibrating
+// string would redraw its whole length every frame).
+void harpView(const Frame& f, const PlayPal& p) {
+  Gfx& g = f.g; const UiModel& m = f.m;
+  pixText(g, CX, 50, m.harpChordName ? m.harpChordName : "", 2.5f, p.trk[2], 0);
+  for (int s = 0; s < kHarpStrings; ++s) {
+    float x = layout::harpStringX(s), y0, y1;
+    layout::harpStringExtent(s, y0, y1);
+    y0 += 3.f; y1 -= 3.f;
+    float lit = qz(m.harpLit[s] * (1.f / 255.f), 3);
+    int role = m.harpRole[s];
+    Col base = role == 2 ? p.trk[0] : (role == 1 ? p.trk[2] : mix(p.bg, p.dim, 0.7f));
+    Col c = mix(base, p.hot, lit);
+    float th = 1.2f + (kHarpStrings - 1 - s) * 0.17f + lit * 1.2f;
+    wline(g, x, y0, x, y1, th, c);
+    disc(g, x, y0, 2.5f, role == 2 ? p.trk[0] : p.dim);
+    disc(g, x, y1, 2.5f, role == 2 ? p.trk[0] : p.dim);
+    char nn[8];
+    noteName(m.harpNote[s], nn);
+    nn[2] = 0;  // no octave digit: "C#" fits the 31 px pitch
+    pixText(g, x, y1 + 7.f, nn, 1.5f, role == 2 ? p.trk[0] : p.dim, 0);
+  }
+  char b[24];
+  snprintf(b, sizeof b, "OCT %d%s", m.harpOct + 1, m.harpSus ? "  SUS" : "");
+  pixText(g, CX, 412, b, 2, p.ink, 0);
+}
+
+// ---------------------------------------------------------------------- KALIMBA
+// Tines of different length on a common base, the longest (lowest) in the middle; a bridge bar across them.
+void kalimbaView(const Frame& f, const PlayPal& p) {
+  Gfx& g = f.g; const UiModel& m = f.m;
+  pixText(g, CX, 50, m.programName ? m.programName : "", 3, p.trk[0], 0);
+  for (int rank = kKalKeys - 1; rank >= 0; --rank) {
+    int x, y, w, h;
+    layout::kalimbaKeyRect(rank, x, y, w, h);
+    float lit = qz(m.kalLit[rank] * (1.f / 255.f), 3);
+    Col glow = m.kalRole[rank] == 2 ? p.trk[3] : p.trk[0];
+    rframe(g, (float)x, (float)y, (float)w, (float)h, 7, p.line, mix(p.keyW, glow, lit));
+    char nn[8];
+    noteName(m.kalNote[rank], nn);
+    nn[2] = 0;
+    pixText(g, x + w * 0.5f, y + h - 44.f, nn, 1.5f, p.dim, 0);
+    if (m.kalRole[rank] == 2 && lit < 0.4f) disc(g, x + w * 0.5f, y + 12.f, 3.5f, p.trk[3]);
+  }
+  rframe(g, CX - 168.f, (float)layout::kKalBottom - 24.f, 336.f, 9.f, 4, p.line, p.panel);
+  char b[28];
+  snprintf(b, sizeof b, "KEY %s  OCT %d", m.keyName ? m.keyName : "", m.kalOct + 1);
+  pixText(g, CX, 352, b, 2, p.ink, 0);
+  snprintf(b, sizeof b, "CHORD %s%s", m.chordModeName ? m.chordModeName : "", m.sustainOn ? "  SUS" : "");
+  pixText(g, CX, 378, b, 2, p.dim, 0);
+}
+
 }  // namespace
 
 // The caller has already filled the screen with p.bg (every theme does at the top of its renderer);
@@ -222,6 +335,9 @@ void renderPlay(const Frame& f, const PlayPal& p) {
   switch (f.m.mode) {
     case Mode::PIANO: piano(f, p); break;
     case Mode::GUITAR: guitar(f, p); break;
+    case Mode::STEP: stepView(f, p); break;
+    case Mode::HARP: harpView(f, p); break;
+    case Mode::KALIMBA: kalimbaView(f, p); break;
     default: grid(f, p); break;
   }
 }
