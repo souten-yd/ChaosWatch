@@ -17,10 +17,18 @@ bool DisplayHal::begin() {
   M5.Display.fillScreen(TFT_BLACK);
 
 #ifdef CW_BOARD_CORES3
-  // 320x240 RGB565 canvas (153.6 KB) for the CoreS3 picture: internal RAM first (faster to draw into), PSRAM if there is no such block.
+  // 320x240 RGB565 canvas (153.6 KB) for the CoreS3 picture, in PSRAM. It used to go to internal RAM first: that left about
+  // 7 KB of internal DMA memory, and M5GFX Bus_SPI::addDMAQueue (Bus_SPI.inl:1311) could not grow its DMA descriptor list
+  // during pushSprite -> StoreProhibited at boot on the device (2026-12-06). CW_S3_CANVAS_INTERNAL=1 brings the old order back.
+#ifndef CW_S3_CANVAS_INTERNAL
+#define CW_S3_CANVAS_INTERNAL 0
+#endif
   canvas_.setColorDepth(16);
-  canvas_.setPsram(false);
-  bool inInternal = canvas_.createSprite(cw::s3::kW, cw::s3::kH) != nullptr;
+  bool inInternal = false;
+  if (CW_S3_CANVAS_INTERNAL) {
+    canvas_.setPsram(false);
+    inInternal = canvas_.createSprite(cw::s3::kW, cw::s3::kH) != nullptr;
+  }
   if (!inInternal) {
     canvas_.setPsram(true);
     if (!canvas_.createSprite(cw::s3::kW, cw::s3::kH)) Serial.println("[disp] 320x240 canvas alloc FAILED");
