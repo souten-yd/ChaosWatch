@@ -87,7 +87,7 @@ class App {
   bool stepToggle(int step, int row);  // true = a note was placed (false: erased / nothing)
   void stepRandom();
   void harpRebuild();
-  void harpPluckString(int s, float vel, int delayMs);
+  void harpPluckString(int s, float vel, int delayMs, float y);
   void kalNotes(uint8_t out[kKalKeys]);
   void kalPluck(int rank, float vel);
   void markDirty() { dirty_ = true; dirtyMs_ = nowMs_ ? nowMs_ : 1; }
@@ -181,6 +181,12 @@ class App {
   int kalOct_ = 1, kalTimbre_ = 0, kalChord_ = 0;  // octave 0..2, 0 KALIMBA / 1 MARIMBA, chord 0 OFF / 1 TRIAD / 2 7TH
   bool kalSus_ = false;
   uint32_t kalHitMs_[kKalKeys] = {};
+  // effects only (see UiModel): when / how hard / where things were played
+  uint8_t kalVel_[kKalKeys] = {}, kalPart_[kKalKeys] = {};
+  uint8_t harpVel_[kHarpStrings] = {}, harpHitY_[kHarpStrings] = {};
+  uint32_t stepHitMs_ = 0, stepLapMs_ = 0, stepPlayMs_ = 0, stepEditMs_[kNumSteps] = {}, stepEraseMs_ = 0;
+  uint8_t stepErasePos_ = 0, stepEraseRow_ = 0;
+  int stepSeen_ = -1;
   PFinger pf_[2];
   bool dirty_ = false;       // a play-mode setting changed: saved shortly after (debounced)
   uint32_t dirtyMs_ = 0;

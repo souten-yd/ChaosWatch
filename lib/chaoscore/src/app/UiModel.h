@@ -190,6 +190,21 @@ struct UiModel {
   int kalOct = 1;
   bool kalSus = false;
 
+  // ---- effects of STEP / HARP / KALIMBA (drawing only). Times are the nowMs of the event, 0 = never: the picture stays a pure
+  // function of the model, and an effect whose time is long past costs nothing. ----
+  uint32_t stepHitMs = 0;                   // the hand entered stepPos (0 while stopped)
+  uint32_t stepLapMs = 0;                   // the hand last entered step 0 (start of a lap; 0 while stopped)
+  uint32_t stepPlayMs = 0;                  // playback started
+  uint32_t stepEditMs[kNumSteps] = {};      // a note was put on / moved inside the step
+  uint32_t stepEraseMs = 0;                 // a note was erased ...
+  uint8_t stepErasePos = 0, stepEraseRow = 0;  // ... from this step / row
+  uint32_t harpHitMs[kHarpStrings] = {};    // pluck
+  uint8_t harpVel[kHarpStrings] = {};       // how hard (0..255; a fast glissando plucks harder)
+  uint8_t harpHitY[kHarpStrings] = {};      // where on the string (y / 2 px)
+  uint32_t kalHitMs[kKalKeys] = {};         // the tine sounded (touched, or a tone of the chord played with it)
+  uint8_t kalVel[kKalKeys] = {};            // how hard (0..255)
+  uint8_t kalPart[kKalKeys] = {};           // 0 = the touched tine, 1 = sounded as a chord tone of another tine
+
   // overlays
   Overlay overlay = Overlay::NONE;
   int menuCount = 0;

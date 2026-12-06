@@ -1215,8 +1215,10 @@ bool App::stepToggle(int step, int row) {
   int cur = stepRow_[step] - 1;  // -1 = rest
   // a step holds ONE note. Touching a step that has a note erases it when the touch lands on it or one row beside it (a finger is
   // wider than a 20 px row), otherwise the note moves to the touched row.
-  if (cur >= 0 && (row - cur == 0 || row - cur == 1 || row - cur == -1)) stepRow_[step] = 0;
-  else { stepRow_[step] = (uint8_t)(row + 1); e_->stepNote(row, 0.85f); }
+  if (cur >= 0 && (row - cur == 0 || row - cur == 1 || row - cur == -1)) {
+    stepRow_[step] = 0;
+    stepEraseMs_ = nowMs_ ? nowMs_ : 1; stepErasePos_ = (uint8_t)step; stepEraseRow_ = (uint8_t)cur;
+  } else { stepRow_[step] = (uint8_t)(row + 1); e_->stepNote(row, 0.85f); stepEditMs_[step] = nowMs_ ? nowMs_ : 1; }
   e_->stepSet(step, stepRow_[step]);
   markDirty();
   return stepRow_[step] != 0;
@@ -1251,6 +1253,7 @@ void App::touchStep(const TouchEv&) {
         stepRow_[st] = (uint8_t)(row + 1);
         e_->stepSet(st, stepRow_[st]);
         e_->stepNote(row, 0.85f);
+        stepEditMs_[st] = nowMs_ ? nowMs_ : 1;
         markDirty();
       }
       continue;
@@ -1282,6 +1285,17 @@ void App::updStep(const EngineMeters& em) {
   m_.stepLen = stepLen_;
   m_.stepPlaying = stepPlay_;
   m_.stepPos = em.step % stepLen_;
+  // effects: when the hand moved on / started a lap (seen here, once per frame: exact enough for a picture)
+  if (!stepPlay_) { stepSeen_ = -1; stepHitMs_ = stepLapMs_ = stepPlayMs_ = 0; }
+  else if (m_.stepPos != stepSeen_) {
+    if (stepSeen_ < 0) stepPlayMs_ = nowMs_ ? nowMs_ : 1;
+    stepSeen_ = m_.stepPos;
+    stepHitMs_ = nowMs_ ? nowMs_ : 1;
+    if (m_.stepPos == 0) stepLapMs_ = stepHitMs_;
+  }
+  m_.stepHitMs = stepHitMs_; m_.stepLapMs = stepLapMs_; m_.stepPlayMs = stepPlayMs_;
+  memcpy(m_.stepEditMs, stepEditMs_, sizeof stepEditMs_);
+  m_.stepEraseMs = stepEraseMs_; m_.stepErasePos = stepErasePos_; m_.stepEraseRow = stepEraseRow_;
   m_.ringLabel[0] = stepPlay_ ? "STOP" : "PLAY";
   m_.ringActive[0] = stepPlay_;
   m_.ringActive[2] = stepLen_ == 8;
@@ -1320,10 +1334,12 @@ void App::harpRebuild() {
     snprintf(harpChordBuf_, sizeof harpChordBuf_, "%s  %s", kChordRoman[harpChord_], Engine::noteName(key_ + rpc));
   }
 }
-void App::harpPluckString(int s, float vel, int delayMs) {
+void App::harpPluckString(int s, float vel, int delayMs, float y) {
   if (s < 0 || s >= kHarpStrings) return;
   if (harpPluckMs_[s] && nowMs_ - harpPluckMs_[s] < 90) return;  // a finger resting on a string never re-fires it
   harpPluckMs_[s] = harpHitMs_[s] = nowMs_ ? nowMs_ : 1;
+  harpVel_[s] = (uint8_t)(fminf(1.f, fmaxf(0.f, vel)) * 255.f);
+  harpHitY_[s] = (uint8_t)(fminf(466.f, fmaxf(0.f, y)) * 0.5f);
   e_->harpPluck(s, harpNote_[s], vel, delayMs, harpSus_);
 }
 void App::touchHarp(const TouchEv&) {
@@ -1334,7 +1350,7 @@ void App::touchHarp(const TouchEv&) {
     if (f.nw) {
       f.nw = false;
       int s = layout::harpStringAt((int)f.x, (int)f.y);
-      if (s >= 0) { harpPluckString(s, 0.8f, 0); buzz(5, 80); }
+      if (s >= 0) { harpPluckString(s, 0.8f, 0, f.y); buzz(5, 80); }
       continue;
     }
     // glissando: every string whose x lies between the previous and the current finger position, in the order crossed
@@ -1352,7 +1368,7 @@ void App::touchHarp(const TouchEv&) {
       float ya, yb;
       layout::harpStringExtent(s, ya, yb);
       if (yy < ya - 18.f || yy > yb + 18.f) continue;
-      harpPluckString(s, vel, cnt++ * 5);
+      harpPluckString(s, vel, cnt++ * 5, yy);
     }
     if (cnt) buzz(4, 70);
   }
@@ -1387,6 +1403,7 @@ void App::updHarp(const EngineMeters&) {
     m_.harpRole[i] = harpRole_[i];
     uint32_t age = harpHitMs_[i] ? nowMs_ - harpHitMs_[i] : 100000u;
     m_.harpLit[i] = age < 900u ? (uint8_t)(255 - age * 255 / 900u) : 0;
+    m_.harpHitMs[i] = harpHitMs_[i]; m_.harpVel[i] = harpVel_[i]; m_.harpHitY[i] = harpHitY_[i];
   }
   m_.ringActive[1] = harpChordMode_;
   m_.ringActive[2] = harpSus_;
@@ -1413,8 +1430,12 @@ void App::kalPluck(int rank, float vel) {
   for (int i = 0; i < n; ++i) {
     int nn = out[i] > 105 ? out[i] - 12 : out[i];
     e_->keyOn(nn, i == 0 ? vel : vel * 0.8f, timbre, kalSus_);
+    // picture only: a chord tone that has a tine of its own lights that tine too
+    for (int r = 0; i > 0 && r < kKalKeys; ++r)
+      if (r != rank && notes[r] == out[i]) { kalHitMs_[r] = nowMs_ ? nowMs_ : 1; kalVel_[r] = (uint8_t)(vel * 0.8f * 255.f); kalPart_[r] = 1; }
   }
   kalHitMs_[rank] = nowMs_ ? nowMs_ : 1;
+  kalVel_[rank] = (uint8_t)(fminf(1.f, vel) * 255.f); kalPart_[rank] = 0;
 }
 void App::touchKal(const TouchEv&) {
   trackFingers();
@@ -1458,6 +1479,7 @@ void App::updKal(const EngineMeters&) {
     m_.kalRole[r] = ((((int)m_.kalNote[r] - key_) % 12 + 12) % 12) == 0 ? 2 : 0;
     uint32_t age = kalHitMs_[r] ? nowMs_ - kalHitMs_[r] : 100000u;
     m_.kalLit[r] = age < 600u ? (uint8_t)(255 - age * 255 / 600u) : 0;
+    m_.kalHitMs[r] = kalHitMs_[r]; m_.kalVel[r] = kalVel_[r]; m_.kalPart[r] = kalPart_[r];
   }
   m_.ringActive[1] = kalChord_ != 0;
   m_.ringActive[2] = kalSus_;
