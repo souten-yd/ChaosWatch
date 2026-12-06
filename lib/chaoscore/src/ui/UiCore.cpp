@@ -233,6 +233,9 @@ const char* modeName(Mode m) {
     case Mode::PIANO: return "PIANO";
     case Mode::GUITAR: return "GUITAR";
     case Mode::GRID: return "GRID";
+    case Mode::STEP: return "STEP";
+    case Mode::HARP: return "HARP";
+    case Mode::KALIMBA: return "KALIMBA";
     default: return "";
   }
 }

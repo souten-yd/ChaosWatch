@@ -182,6 +182,64 @@ int gridSceneAt(int px, int py) {
   return c < 4 ? c : -1;
 }
 
+// ------------------------------------------------------------------ STEP
+bool stepCellAt(int px, int py, int& step, int& row) {
+  float r = radiusOf(px, py);
+  if (r >= (float)kRingInner || r < (float)(kStepHubR - 8)) return false;
+  float a = angleOf(px, py) + 90.f;  // 0 = 12 o'clock, clockwise
+  if (a >= 360.f) a -= 360.f;
+  step = (int)(a / kStepDeg);
+  if (step > 15) step = 15;
+  int rw = (int)((r - (float)kStepHubR) / (float)kStepRowH);
+  row = rw < 0 ? 0 : (rw > kStepRows - 1 ? kStepRows - 1 : rw);
+  return true;
+}
+
+// ------------------------------------------------------------------ HARP
+float harpStringX(int s) { return (float)kCX + ((float)s - (kHarpStrings - 1) * 0.5f) * kHarpDX; }
+void harpStringExtent(int s, float& y0, float& y1) {
+  float dx = harpStringX(s) - (float)kCX;
+  float v = 192.f * 192.f - dx * dx;
+  float h = v > 0 ? sqrtf(v) : 0.f;
+  if (h > (float)kHarpMaxHalf) h = (float)kHarpMaxHalf;
+  y0 = (float)kCY - h; y1 = (float)kCY + h;
+}
+int harpStringAt(int px, int py) {
+  if (radiusOf(px, py) >= (float)kRingInner) return -1;
+  float f = ((float)px - (float)kCX) / kHarpDX + (kHarpStrings - 1) * 0.5f;
+  int s = (int)floorf(f + 0.5f);
+  if (s < 0) { if (f < -0.8f) return -1; s = 0; }
+  if (s > kHarpStrings - 1) { if (f > kHarpStrings - 1 + 0.8f) return -1; s = kHarpStrings - 1; }
+  float y0, y1;
+  harpStringExtent(s, y0, y1);
+  if ((float)py < y0 - 18.f || (float)py > y1 + 18.f) return -1;
+  return s;
+}
+
+// ------------------------------------------------------------------ KALIMBA
+int kalimbaPos(int rank) { return rank <= 0 ? 0 : ((rank & 1) ? (rank + 1) / 2 : -(rank / 2)); }
+void kalimbaKeyRect(int rank, int& x, int& y, int& w, int& h) {
+  int pos = kalimbaPos(rank);
+  int ap = pos < 0 ? -pos : pos;
+  w = kKalW;
+  h = kKalLen0 - kKalLenStep * ap;
+  x = kCX + pos * kKalDX - kKalW / 2;
+  y = kKalBottom - h;
+}
+int kalimbaKeyAt(int px, int py) {
+  if (radiusOf(px, py) >= (float)kRingInner) return -1;
+  float f = ((float)px - (float)kCX) / (float)kKalDX;
+  int pos = (int)floorf(f + 0.5f);
+  int lim = (kKalKeys - 1) / 2;
+  if (pos < -lim) { if (f < -(float)lim - 0.8f) return -1; pos = -lim; }
+  if (pos > lim) { if (f > (float)lim + 0.8f) return -1; pos = lim; }
+  int rank = pos == 0 ? 0 : (pos > 0 ? 2 * pos - 1 : -2 * pos);
+  int x, y, w, h;
+  kalimbaKeyRect(rank, x, y, w, h);
+  if (py < y - 26 || py > kKalBottom + 28) return -1;
+  return rank;
+}
+
 int menuVisibleRows(const UiModel& m) {
   int n = m.menuCount < 0 ? 0 : m.menuCount;
   if (n > kMaxMenuItems) n = kMaxMenuItems;
