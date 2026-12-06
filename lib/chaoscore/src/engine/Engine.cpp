@@ -266,9 +266,8 @@ struct SynthVoice {
       if (gate) env += (1.f - env) * cAtk; else env -= env * cRel;
       fenv -= fenv * cFdec;
       pe -= pe * cPe;
-      if (fenv < 1e-5f) fenv = 0.f;
-      if (pe < 1e-5f) pe = 0.f;      // same for the pitch envelope of BOOM / SYNTOM (pe * pe): CI 4.7x / 6.8x before  // no denormals: powers of fenv (e^4 in MARIMBA / GAMELAN) would otherwise crawl
-      if (pe < 1e-5f) pe = 0.f;
+      if (fenv < 1e-5f) fenv = 0.f;  // no denormals: powers of fenv (e^4 in MARIMBA / GAMELAN) would otherwise crawl
+      if (pe < 1e-5f) pe = 0.f;      // same for the pitch envelope of BOOM / SYNTOM (pe * pe): CI 4.7x / 6.8x before
       float s = 0;
       switch (osc) {
         case O_SAW: case O_ACID: {
