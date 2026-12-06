@@ -230,22 +230,22 @@ int main(int argc, char** argv) {
       r.tap(x2, y2);
       CHECK(r.m().stepRow[6] == 0); }
     // two fingers place two notes at once
-    { int x1, y1, x2, y2; cellXY(4, 1, x1, y1); cellXY(10, 6, x2, y2);
+    { int x1, y1, x2, y2; cellXY(4, 1, x1, y1); cellXY(10, 5, x2, y2);
       for (int f = 0; f < 4; ++f) r.frame2(x1, y1, x2, y2);
       r.frame2(-1, -1, -1, -1); r.run(0.1f);
-      CHECK(r.m().stepRow[4] == 2 && r.m().stepRow[10] == 7); }
+      CHECK(r.m().stepRow[4] == 2 && r.m().stepRow[10] == 6); }
     // LEN: 8 steps. The second half is out of play: a touch there changes nothing
     r.ring(2);
     CHECK(r.m().stepLen == 8);
     cellXY(9, 4, x, y); r.tap(x, y);
     CHECK(r.m().stepRow[9] == 0);
-    CHECK(r.m().stepRow[10] == 7);  // what was there stays stored
+    CHECK(r.m().stepRow[10] == 6);  // what was there stays stored
     r.ring(2);
     CHECK(r.m().stepLen == 16);
     // CLEAR
     r.ring(1);
     for (int s = 0; s < 16; ++s) CHECK(r.m().stepRow[s] == 0);
-    // RANDOM: fills the steps in use with rows 1..8, differently each time, and leaves the rest alone
+    // RANDOM: fills the steps in use with rows 1..6, differently each time, and leaves the rest alone
     r.ring(2);  // 8 steps
     r.ring(3);
     int cnt = 0; bool inRange = true;
@@ -655,7 +655,7 @@ int main(int argc, char** argv) {
     Rig r; r.init(); r.run(0.3f); r.silence();
     r.toMode(Mode::STEP);
     int x, y;
-    static const int rows[16] = {0, -1, 2, 7, -1, 5, -1, 1, 3, -1, -1, 6, 4, -1, 2, -1};
+    static const int rows[16] = {0, -1, 2, 5, -1, 4, -1, 1, 3, -1, -1, 5, 4, -1, 2, -1};
     for (int s = 0; s < 16; ++s) if (rows[s] >= 0) { cellXY(s, rows[s], x, y); r.tap(x, y); }
     r.ring(2);  // LEN 8
     r.toMode(Mode::HARP);
@@ -700,6 +700,20 @@ int main(int argc, char** argv) {
       // and saves in the new format from then on
       o.chord(); o.chord(); o.run(0.2f);
       CHECK(o.plat.saved.size() == r.plat.saved.size());
+    }
+    // the previous blob (magic 0xC0DE0106, 8-row pattern): the rows are mapped onto 6 with the contour kept (0..7 -> 0,1,1,2,3,4,4,5)
+    {
+      Rig o; o.plat.saved = r.plat.saved;
+      uint32_t magic = 0xC0DE0106; memcpy(o.plat.saved.data(), &magic, 4);
+      for (int i = 0; i < 16; ++i) o.plat.saved[40 + i] = (uint8_t)(i < 8 ? i + 1 : 0);  // rows 0..7 on steps 0..7
+      o.init(); o.run(0.3f); o.toMode(Mode::STEP);
+      static const int want[8] = {1, 2, 2, 3, 4, 5, 5, 6};
+      for (int i = 0; i < 8; ++i) CHECK(o.m().stepRow[i] == want[i]);
+      for (int i = 8; i < 16; ++i) CHECK(o.m().stepRow[i] == 0);
+      { int x, y; cellXY(3, 2, x, y); o.tap(x, y); }  // (LEN is 8 in this blob) an edit makes it save
+      o.run(2.f);
+      printf("v6 resave: %zu bytes, %02x %02x %02x %02x, saves %d\n", o.plat.saved.size(), o.plat.saved[0], o.plat.saved[1], o.plat.saved[2], o.plat.saved[3], o.plat.saves);
+      CHECK(o.plat.saved.size() >= 4 && !memcmp(o.plat.saved.data(), "\x07\x01\xDE\xC0", 4));  // saved again in the new format
     }
     // garbage in the saved pattern never crashes or draws outside the circle
     {

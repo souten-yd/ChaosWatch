@@ -928,7 +928,7 @@ struct Engine::Impl {
   float* harpBuf = nullptr;
 
   // ---- STEP: circular 16-step melodic sequencer on the shared clock. The voice is a copy of the KAOS program that is selected
-  // now (DRUMKAOS plays the pads of the current kit instead). stepPat: 0 = rest, 1..8 = row + 1 (scale degree).
+  // now (DRUMKAOS plays the pads of the current kit instead). stepPat: 0 = rest, 1..6 = row + 1 (a scale step, see stepToNote).
   uint8_t stepPat[16] = {};
   int stepLen = 16;
   bool stepOn = false;
@@ -1159,13 +1159,17 @@ struct Engine::Impl {
   bool stepIsDrums() const { return kSynthProgs[synthProg].osc == O_DRUMS; }
   float stepToNote(int row) const {
     const Scale& s = kScales[scale];
-    int d = row < 0 ? 0 : (row > 7 ? 7 : row);
+    int r = row < 0 ? 0 : (row > 5 ? 5 : row);
+    // 6 rows. A 7-note scale: root 2nd 3rd 5th 6th octave (the 4th and the 7th, the two tense degrees, are left out, so any
+    // touch sounds consonant and the circle ends on the octave). A pentatonic / smaller scale: its notes, root up to the octave.
+    static const uint8_t deg7[6] = {0, 1, 2, 4, 5, 7}, degS[6] = {0, 1, 2, 3, 4, 5};
+    int d = (s.n >= 7 ? deg7 : degS)[r];
     return clampf(48.f + key + 12.f * kSynthProgs[synthProg].octave + 12.f * (d / s.n) + s.iv[d % s.n], 12.f, 108.f);
   }
   void stepFire(int row, float vel) {
-    if (stepIsDrums()) {  // DRUMKAOS: the 8 rows are 8 pads of the kit, low to high
-      static const uint8_t pads[8] = {0, 2, 3, 4, 5, 6, 7, 10};
-      triggerPad(pads[row < 0 ? 0 : (row > 7 ? 7 : row)], vel);
+    if (stepIsDrums()) {  // DRUMKAOS: the 6 rows are 6 pads of the kit: kick, snare, clap, closed hat, open hat, cowbell
+      static const uint8_t pads[6] = {0, 2, 3, 4, 5, 10};
+      triggerPad(pads[row < 0 ? 0 : (row > 5 ? 5 : row)], vel);
       return;
     }
     sstep.noteOff();
@@ -1772,7 +1776,7 @@ struct Engine::Impl {
         case C_GRESET: gridResetAll(); break;
         case C_GAUTO: gAuto = c.a != 0; gAutoBars = 0; break;
         case C_GLOAD: gridLoadFrom(stage, stageLen); break;
-        case C_STEPSET: if (c.a >= 0 && c.a < 16) stepPat[c.a] = (uint8_t)(c.b < 0 ? 0 : (c.b > 8 ? 8 : c.b)); break;
+        case C_STEPSET: if (c.a >= 0 && c.a < 16) stepPat[c.a] = (uint8_t)(c.b < 0 ? 0 : (c.b > 6 ? 6 : c.b)); break;
         case C_STEPPLAY:
           stepOn = c.a != 0;
           if (!stepOn) { sstep.noteOff(); sstepOff = 0; }

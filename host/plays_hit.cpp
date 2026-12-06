@@ -80,6 +80,7 @@ int main() {
   Res st[2], hp[2], kl[2];
   const int Es[2] = {42, 52};
   for (int i = 0; i < 2; ++i) { st[i] = measureStep(Es[i]); hp[i] = measureHarp(Es[i]); kl[i] = measureKal(Es[i]); }
+  { Res a = measureStep(21), b = measureStep(26); print("STEP  (cell)", 21, a); print("STEP  (cell)", 26, b); }  // a calmer finger (2 / 2.5 mm)
   for (int i = 0; i < 2; ++i) { print("STEP  (cell)", Es[i], st[i]); print("HARP  (string)", Es[i], hp[i]); print("KALIMBA (tine)", Es[i], kl[i]); }
 
   // contracts

@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
     Rig r; r.init(); r.run(0.3f); r.e.loopCmd(2);
     r.toMode(Mode::STEP);
     for (int i = 0; i < 40 && strcmp(r.m().programName, "PLUCK"); ++i) r.key(Key::A);
-    static const int rows[16] = {0, -1, 2, 4, -1, 5, 3, -1, 7, 6, -1, 4, 2, -1, 1, 3};
+    static const int rows[16] = {0, -1, 2, 4, -1, 5, 3, -1, 5, 4, -1, 4, 2, -1, 1, 3};
     for (int s = 0; s < 16; ++s) if (rows[s] >= 0) { int x, y; cellXY(s, rows[s], x, y); r.tap(x, y); }
     r.ring(0);
     for (int i = 0; i < 400 && r.m().stepPos != 5; ++i) r.run(0.034f);

@@ -20,7 +20,8 @@ constexpr uint32_t kSettingsMagicV1 = 0xC0DE0102;  // before presets existed
 constexpr uint32_t kSettingsMagicV2 = 0xC0DE0103;  // presets
 constexpr uint32_t kSettingsMagicV3 = 0xC0DE0104;  // + play modes
 constexpr uint32_t kSettingsMagicV4 = 0xC0DE0105;  // + piano size, sample preset
-constexpr uint32_t kSettingsMagic = 0xC0DE0106;    // + STEP / HARP / KALIMBA (the V4 blob is still read)
+constexpr uint32_t kSettingsMagicV6 = 0xC0DE0106;  // + STEP / HARP / KALIMBA, STEP pattern of 8 rows (still read: rows are mapped to 6)
+constexpr uint32_t kSettingsMagic = 0xC0DE0107;    // STEP pattern of 6 rows (same layout as V6)
 constexpr uint32_t kConfirmMs = 3000;
 enum Preset { PRESET_PARTY = 0, PRESET_EMPTY = 1 };
 const char* const kPresetNames[] = {"PARTY", "EMPTY"};
@@ -725,7 +726,8 @@ bool App::loadSettings() {
   int n = p_->loadSettings(buf, (int)sizeof buf);
   const SettingsV1& s = *(const SettingsV1*)buf;  // common prefix of V1 .. V4
   bool v1 = n == (int)sizeof(SettingsV1) && s.magic == kSettingsMagicV1;
-  bool v5 = n == (int)sizeof(Settings5) && s.magic == kSettingsMagic;
+  bool v6 = n == (int)sizeof(Settings5) && s.magic == kSettingsMagicV6;  // the 8-row STEP pattern
+  bool v5 = (n == (int)sizeof(Settings5) && s.magic == kSettingsMagic) || v6;
   bool v4 = (n == (int)sizeof(Settings4) && s.magic == kSettingsMagicV4) || v5;
   bool v3 = (n == (int)sizeof(Settings3) && s.magic == kSettingsMagicV3) || v4;
   bool v2 = (n == (int)sizeof(Settings) && s.magic == kSettingsMagicV2) || v3;
@@ -761,7 +763,11 @@ bool App::loadSettings() {
         samplePreset_ = s4.samplePreset % Engine::numSamplePresets();
         if (v5) {
           const Settings5& s5 = *(const Settings5*)buf;
-          for (int i = 0; i < kNumSteps; ++i) stepRow_[i] = s5.stepRow[i] > kStepRows ? 0 : s5.stepRow[i];
+          for (int i = 0; i < kNumSteps; ++i) {
+            int r = s5.stepRow[i];
+            if (v6) r = r > 8 ? 0 : (r ? 1 + ((r - 1) * 10 + 7) / 14 : 0);  // old row 0..7 -> 0..5, rounded: the contour is kept
+            stepRow_[i] = r > kStepRows ? 0 : (uint8_t)r;
+          }
           stepLen_ = s5.stepLen == 8 ? 8 : 16;
           harpOct_ = s5.harpOct > 2 ? 1 : s5.harpOct;
           harpChord_ = s5.harpChord % 4;

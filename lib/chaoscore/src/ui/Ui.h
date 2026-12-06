@@ -70,9 +70,9 @@ int gridSceneAt(int px, int py);                         // scene button or -1
 
 // ---- STEP: 16 sectors clockwise from 12 o'clock (22.5 deg each), 8 pitch rows from the hub outwards (innermost = lowest) ----
 // The touch test has no dead band: every point of the ring maps to a cell (inside the hub rim it maps to the innermost row).
-constexpr int kStepHubR = 40, kStepRowH = 20;   // row r spans radius kStepHubR + r * kStepRowH .. + kStepRowH (the last one reaches 200)
+constexpr int kStepHubR = 40, kStepRowH = 27;   // 6 rows of 27 px: row r spans radius kStepHubR + r * kStepRowH .. + kStepRowH (the last one reaches 202; the hit area runs on to kRingInner = 205)
 constexpr float kStepDeg = 22.5f;
-// sector (0..15) and row (0..7) under the pixel; false inside the hub (r < kStepHubR - 8) or outside the face
+// sector (0..15) and row (0..5) under the pixel; false inside the hub (r < kStepHubR - 8) or outside the face
 bool stepCellAt(int px, int py, int& step, int& row);
 // start angle of sector s in screen degrees (0 = 3 o'clock, clockwise)
 inline float stepStartDeg(int s) { return -90.f + kStepDeg * (float)s; }

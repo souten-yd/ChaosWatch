@@ -63,7 +63,7 @@ constexpr int kTrailLen = 24;      // recent touch points (newest first)
 constexpr int kPianoKeys = 24;     // 2 octaves drawn on the face
 constexpr int kNumChips = 8;       // GUITAR chord chips
 constexpr int kGridRows = 5, kGridCols = 4;
-constexpr int kStepRows = 8;        // STEP: pitch rows (centre = low)
+constexpr int kStepRows = 6;        // STEP: pitch rows (centre = low)
 constexpr int kHarpStrings = 12;    // HARP
 constexpr int kKalKeys = 11;        // KALIMBA tines
 
