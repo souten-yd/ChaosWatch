@@ -62,6 +62,7 @@ constexpr int kStut = 16384;          // stutter freeze buffer
 constexpr int kDelayLen = 16384;      // tempo delay (~0.5 s)
 constexpr int kFxDelayLen = 16384;
 constexpr int kNumDrumVoices = 10;
+constexpr int kSoftVoicesShed = 3;    // the same while the audio task is behind real time (shed level >= 1)
 constexpr int kSoftVoices = 6;        // above this many sounding PIANO / GRID voices the ringing-out ones are shortened
 constexpr int kNumLayers = 4;
 
@@ -122,6 +123,10 @@ struct SynthVoice {
 
   // control-rate values
   float cAtk = 1, cRel = 1, cFdec = 1, cGlide = 1;
+  // The four expf() envelope coefficients below only depend on the program and the chunk length, yet were recomputed every chunk
+  // (expf is a software routine on the ESP32-S3). Cached by (program, chunk length): identical values, computed once.
+  int ctlKey = -1;
+  float cFdecBase = 1;
   float cutoff = 1000;
   float yparam = 0;
 
@@ -172,10 +177,15 @@ struct SynthVoice {
 
   void control(const Ctx& c, int n) {
     const SynthProg& p = P();
-    cAtk = expCoef(p.atk, kSR);
-    cRel = expCoef(sampleMode ? 0.08f : p.rel, kSR);
-    cFdec = expCoef(p.fDecay, kSR);
-    cGlide = p.glide > 0 ? expCoef(p.glide, kSR / n) : 1.f;
+    int key = ((sampleMode ? 1 : 0) | ((sampleMode ? sprog : prog) << 1)) * 4096 + n;
+    if (key != ctlKey) {
+      ctlKey = key;
+      cAtk = expCoef(p.atk, kSR);
+      cRel = expCoef(sampleMode ? 0.08f : p.rel, kSR);
+      cFdecBase = expCoef(p.fDecay, kSR);
+      cGlide = p.glide > 0 ? expCoef(p.glide, kSR / n) : 1.f;
+    }
+    cFdec = cFdecBase;
     ys += (y - ys) * 0.25f;
     cur += (note - cur) * cGlide;
     float yy = ys;
@@ -256,9 +266,8 @@ struct SynthVoice {
       if (gate) env += (1.f - env) * cAtk; else env -= env * cRel;
       fenv -= fenv * cFdec;
       pe -= pe * cPe;
-      if (fenv < 1e-5f) fenv = 0.f;
-      if (pe < 1e-5f) pe = 0.f;      // same for the pitch envelope of BOOM / SYNTOM (pe * pe): CI 4.7x / 6.8x before  // no denormals: powers of fenv (e^4 in MARIMBA / GAMELAN) would otherwise crawl
-      if (pe < 1e-5f) pe = 0.f;
+      if (fenv < 1e-5f) fenv = 0.f;  // no denormals: powers of fenv (e^4 in MARIMBA / GAMELAN) would otherwise crawl
+      if (pe < 1e-5f) pe = 0.f;      // same for the pitch envelope of BOOM / SYNTOM (pe * pe): CI 4.7x / 6.8x before
       float s = 0;
       switch (osc) {
         case O_SAW: case O_ACID: {
@@ -917,6 +926,7 @@ struct Engine::Impl {
 
   // ---- PIANO / GUITAR ----
   KeyVoice keys[kNumKeyVoices];
+  int shed = 0;  // load shedding level 0..2, set by the audio task (Engine::setShed) when render() runs behind real time
   uint32_t keySeq = 0;
   bool pedal = false;
   GtrString strs[kNumStrings];
@@ -1218,12 +1228,13 @@ struct Engine::Impl {
     if (!v) v = allocKey();
     v->on(note, vel, timbre, ++keySeq, kSR, longRing ? 2.6f : 1.f);
     v->src = src;
+    if (shed >= 1 && (timbre == KT_STAB || timbre == KT_BELL)) v->offEnv = 0.01f;  // -40 dB: GRID tails end sooner when the CPU is short
     // CPU guard: every sounding voice costs a few table reads per sample. When more than kSoftVoices are active, the voices that are
     // only ringing out (key already released) get a 10 ms release instead of their own, so fast playing never piles up release tails
     // (device: a block that runs past 4 ms is an audible dropout).
     int act = 0;
     for (auto& k : keys) act += k.active ? 1 : 0;
-    if (act > kSoftVoices) {
+    if (act > (shed >= 1 ? kSoftVoicesShed : kSoftVoices)) {
       const float fast = expf(-6.9f / (0.010f * kSR));
       for (auto& k : keys)
         if (k.active && !k.held && !k.sustained && &k != v && k.rel > fast) k.rel = fast;
@@ -1289,13 +1300,20 @@ struct Engine::Impl {
       }
       case 2: {
         int cnt = (e.flag & 1) ? 4 : 3;
-        for (int k = 0; k < cnt; ++k) {
+        if (shed >= 2) cnt = 2;  // overloaded: root + fifth only (k = 0 and 2 below)
+        for (int j = 0; j < cnt; ++j) {
+          int k = shed >= 2 ? 2 * j : j;
           KeyVoice* v = keyStart((int)gridNote(2, e.note + 2 * k, e.flag & 0xF0), vel, KT_STAB, 3);
           if (v) v->offTicks = e.len * kTicksPerStep;
         }
         break;
       }
       case 3: {
+        if (shed >= 2) {  // overloaded: no new bell while three GRID voices are already sounding
+          int g = 0;
+          for (auto& k : keys) g += (k.active && k.src) ? 1 : 0;
+          if (g >= 3) break;
+        }
         KeyVoice* v = keyStart((int)gridNote(3, e.note, e.flag), vel, KT_BELL, 4);
         if (v) v->offTicks = e.len * kTicksPerStep;
         break;
@@ -1919,7 +1937,7 @@ struct Engine::Impl {
     live.v.render(synthBus, n, ctx, sendBus);
     for (auto& L : layers) if (L.used) L.perf.v.render(synthBus, n, ctx, sendBus);
     // PIANO keys / GRID chords + melody
-    for (auto& k : keys) if (k.active) { k.control(kSR); k.render(synthBus, sendBus, n, kSR); }
+    for (auto& k : keys) if (k.active) { k.control(kSR, n); k.render(synthBus, sendBus, n, kSR); }
     // GRID bass + recorded gesture clips
     if (!gbass.silent()) { gbass.control(ctx, n); gbass.render(synthBus, n, ctx, sendBus); }
     if (!sstep.silent()) { sstep.control(ctx, n); sstep.render(synthBus, n, ctx, sendBus); }
@@ -1976,6 +1994,9 @@ struct Engine::Impl {
       for (int i = 0; i < n && d.active; ++i) drumBus[i] += d.tick(ctx.sample);
     }
 
+    // spectrum meter rate: every 2nd sample, every 4th while load shedding (the decay per step is squared to keep the fall time)
+    const int meterMask = shed >= 1 ? 3 : 1;
+    const float meterDecay = shed >= 1 ? 0.9993f * 0.9993f : 0.9993f;
     float stepS = ctx.stepSamples;
     float dl = stepS * 3.f;  // dotted 8th
     if (dl > kDelayLen - 2) dl = stepS * 1.5f;  // slow tempo: dotted 16th
@@ -2029,10 +2050,10 @@ struct Engine::Impl {
       out[i] = o;
       // meters
       level += (o * o - level) * 0.0008f;
-      if ((i & 1) == 0) {
+      if ((i & meterMask) == 0) {  // the 8 spectrum filters are 4 of ~10 filter ticks per sample: only the display reads them
         for (int b = 0; b < 8; ++b) {
           float v = fabsf(bands[b].bp(o));
-          bandEnv[b] = v > bandEnv[b] ? v : bandEnv[b] * 0.9993f;
+          bandEnv[b] = v > bandEnv[b] ? v : bandEnv[b] * meterDecay;
         }
       }
     }
@@ -2118,6 +2139,8 @@ void Engine::limiterReport(float& maxPre, float& maxOut, float& overFsPct, float
 #endif
   I.preMax = I.outMax = 0; I.overFs = I.kneeSamples = I.totalSamples = 0;
 }
+void Engine::setShed(int level) { impl_->shed = level < 0 ? 0 : (level > 2 ? 2 : level); }
+int Engine::shedLevel() const { return impl_->shed; }
 int Engine::keyVoicesActive() const { int n = 0; for (auto& k : impl_->keys) n += k.active ? 1 : 0; return n; }
 int Engine::samplePresetIndex() const { return impl_->defPreset; }
 void Engine::setMasterVolume(float v) { PUSH(C_VOL, 0, 0, 0, v, 0, nullptr); }

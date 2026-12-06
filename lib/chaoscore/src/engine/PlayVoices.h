@@ -36,6 +36,8 @@ struct KeyVoice {
   dsp::Svf lp;
   dsp::Rng rng;
   float cutoff = 2000.f;
+  float offEnv = 0.0006f;  // the voice ends when env falls below this
+  int ctlAcc = 0;    // samples rendered since the last filter-coefficient update (STAB)
 
   // `ring` stretches the decay of the struck timbres (MARIMBA / KALIMBA: SUS button); the others ignore it.
   void on(int n, float v, int tb, uint32_t seq, float sr, float ring = 1.f) {
@@ -47,6 +49,8 @@ struct KeyVoice {
     env = 1.f; att = 0.f; t = 0; click = 1.f;
     for (float& p : ph) p = 0;
     lp.reset();
+    offEnv = (tb == KT_STAB || tb == KT_BELL) ? 0.002f : 0.0006f;
+    ctlAcc = 1 << 20;  // STAB: set the cutoff on the first chunk
     rng.s ^= (uint32_t)n * 2654435761u + seq;
     float lowHigh = clampf((n - 36) / 60.f, 0.f, 1.f);  // 0 = low note, 1 = high
     switch (tb) {
@@ -103,129 +107,151 @@ struct KeyVoice {
   void release() { held = false; }
   void hardStop() { active = false; held = false; env = 0; }
 
-  // Control-rate update (once per chunk): filter sweeps.
-  void control(float sr) {
+  // Control-rate update: filter sweeps. The STAB cutoff needs expf + tanf + a divide (software routines on the ESP32-S3), which used to run
+  // every 32-sample chunk (4 to 5 times per block per voice). It now runs once per 128 samples (4 ms): the sweep has a 90 ms time constant,
+  // so a 4 ms step is a change of under 5 % of the sweep between updates and not audible.
+  void control(float sr, int n = 32) {
     if (!active) return;
     if (timbre == KT_STAB) {
+      ctlAcc += n;
+      if (ctlAcc < 128) return;
+      ctlAcc = 0;
       float c = 500.f + 5200.f * vel * expf(-t * 11.f);
       lp.set(c, 1.1f, sr);
     }
   }
 
   // Add n samples into out[]; send[] receives the delay send.
+  // One instantiation of run() per timbre: the timbre switch used to sit INSIDE the per-sample loop (an indirect jump per sample), and every
+  // state variable was read and written through `this` because out[] / send[] could alias it. Now the state lives in locals for the chunk.
+  // The arithmetic is unchanged (same operations in the same order), so the output is bit-identical.
   void render(float* out, float* send, int n, float sr) {
     using namespace dsp;
     if (!active) return;
     const float inv = 1.f / sr;
     const float dt = f * inv;
-    const float trem = 1.f + 0.06f * sinLookup(t * 6.1f);  // tiny rotary tremolo, once per chunk (<= 1 ms steps)
-    for (int i = 0; i < n; ++i) {
-      // amp attack ramp (just enough to avoid a click)
-      att += (1.f - att) * 0.25f;  // 0.12 ms time constant: the key sounds on its first samples
-      float s = 0, g = 0;
-      switch (timbre) {
-        case KT_EPIANO: {
-          float m = sinLookup(ph[1]);
-          s = sinLookup(ph[0] + idx * m * 0.16f);
-          s += 0.22f * vel * sinLookup(ph[2]) * click;  // tine "ping"
-          ph[0] += dt; ph[1] += dt; ph[2] += dt * 14.f;
-          idx *= idxDec;
-          env *= held || sustained ? dec : rel;
-          g = 0.30f;
-          break;
-        }
-        case KT_GRAND: {
-          static const float amp[6] = {1.f, 0.62f, 0.42f, 0.27f, 0.17f, 0.10f};
-          float bright = 0.55f + 0.45f * vel;
-          s = 0;
-          for (int k = 0; k < 6; ++k) {
-            float stretch = 1.f + 0.00022f * (float)((k + 1) * (k + 1));
-            s += sinLookup(ph[k]) * amp[k] * pe[k] * (k ? bright : 1.f);
-            ph[k] += dt * (float)(k + 1) * stretch;
-            pe[k] *= pd[k];
-          }
-          s += rng.bi() * 0.35f * vel * click * click;  // felt hammer thump
-          env *= held || sustained ? 1.f : rel;
-          g = 0.22f;
-          break;
-        }
-        case KT_ORGAN: {
-          // 6 drawbars (16' 8' 4' 2-2/3' 2' 1-3/5' as 0.5 1 2 3 4 6 x f), all phase locked: only the 0.5 x phase is
-          // accumulated and the other five sines come from angle identities (2 table reads instead of 6).
-          float a = ph[0];
-          float sh = sinLookup(a), ch = sinLookup(a + 0.25f);
-          float s1 = 2.f * sh * ch, c1 = 1.f - 2.f * sh * sh;                  // sin / cos of the fundamental
-          float s2 = 2.f * s1 * c1, c2 = 1.f - 2.f * s1 * s1;                  // 2 x
-          float s3 = s1 * (3.f - 4.f * s1 * s1), c3 = c1 * (4.f * c1 * c1 - 3.f);  // 3 x
-          float s4 = 2.f * s2 * c2, s6 = 2.f * s3 * c3;
-          s = 0.40f * sh + 0.90f * s1 + 0.55f * s2 + 0.35f * s3 + 0.25f * s4 + 0.14f * s6;
-          ph[0] += dt * 0.5f;
-          s *= trem;
-          if (click > 0.02f) s += rng.bi() * 0.18f * click * click;
-          env *= held || sustained ? 1.f : rel;
-          g = 0.15f;
-          break;
-        }
-        case KT_STAB: {
-          float a = 0;
-          for (int k = 0; k < 3; ++k) {
-            float d = dt * (1.f + (k - 1) * 0.0065f);
-            float p = ph[k];
-            a += 2.f * p - 1.f - polyblep(p, d);
-            ph[k] += d; if (ph[k] >= 1.f) ph[k] -= 1.f;
-          }
-          s = lp.lp(a * 0.42f);
-          env *= held || sustained ? dec : rel;
-          g = 0.30f;
-          break;
-        }
-        case KT_BELL: {
-          float m = sinLookup(ph[1]);
-          s = sinLookup(ph[0] + idx * m * 0.16f) + 0.35f * sinLookup(ph[2]);
-          ph[0] += dt; ph[1] += dt * 3.5f; ph[2] += dt * 2.f;
-          idx *= idxDec;
-          env *= held || sustained ? dec : rel;
-          g = 0.26f;
-          break;
-        }
-        case KT_MARIMBA: {
-          s = sinLookup(ph[0]);
-          if (dt * 4.f < 0.45f) s += sinLookup(ph[1]) * 0.55f * idx * pe[1];
-          if (dt * 10.f < 0.45f) s += sinLookup(ph[2]) * 0.35f * idx * pe[2];
-          ph[0] += dt; ph[1] += dt * 4.f; ph[2] += dt * 10.f;
-          pe[1] *= pd[1]; pe[2] *= pd[2];
-          if (click > 0.02f) s += rng.bi() * 0.22f * vel * click * click * click;  // mallet knock
-          env *= dec;
-          g = 0.50f;
-          break;
-        }
-        case KT_KALIMBA: {
-          s = sinLookup(ph[0]) + 0.5f * sinLookup(ph[3]);
-          if (dt * 6.27f < 0.45f) s += sinLookup(ph[1]) * 0.55f * idx * pe[1];
-          if (dt * 17.55f < 0.45f) s += sinLookup(ph[2]) * 0.30f * idx * pe[2];
-          ph[0] += dt; ph[3] += dt * 1.0035f; ph[1] += dt * 6.27f; ph[2] += dt * 17.55f;
-          pe[1] *= pd[1]; pe[2] *= pd[2];
-          if (click > 0.02f) s += lp.lp(rng.bi()) * 0.9f * vel * click * click * click;  // thumb knock
-          env *= dec;
-          g = 0.42f;
-          break;
-        }
-        default: break;
-      }
-      for (float& p : ph) { if (p >= 1.f) p -= floorf(p); }
-      click *= 0.9975f;
-      t += inv;
-      float o = s * env * att * g * (0.45f + 0.55f * vel);
-      out[i] += o;
-      send[i] += o * 0.18f;
+    const float trem = timbre == KT_ORGAN ? 1.f + 0.06f * sinLookup(t * 6.1f) : 1.f;  // tiny rotary tremolo, once per chunk (<= 1 ms steps)
+    const float velGain = 0.45f + 0.55f * vel;
+    switch (timbre) {
+      case KT_EPIANO: run<KT_EPIANO>(out, send, n, inv, dt, trem, velGain); break;
+      case KT_GRAND: run<KT_GRAND>(out, send, n, inv, dt, trem, velGain); break;
+      case KT_ORGAN: run<KT_ORGAN>(out, send, n, inv, dt, trem, velGain); break;
+      case KT_STAB: run<KT_STAB>(out, send, n, inv, dt, trem, velGain); break;
+      case KT_BELL: run<KT_BELL>(out, send, n, inv, dt, trem, velGain); break;
+      case KT_MARIMBA: run<KT_MARIMBA>(out, send, n, inv, dt, trem, velGain); break;
+      case KT_KALIMBA: run<KT_KALIMBA>(out, send, n, inv, dt, trem, velGain); break;
+      default: run<KT_COUNT>(out, send, n, inv, dt, trem, velGain); break;
     }
-    if (env < 0.0006f) active = false;
+    // Ring-out: STAB / BELL (the GRID voices) stop at env 0.002 (-54 dB of a voice that tops out at 0.3: about -64 dBFS, far below the
+    // drums / bass playing under it); the PIANO timbres keep 0.0006 so a lone piano note still rings out as before.
+    if (env < offEnv) active = false;
     if (timbre == KT_GRAND) {  // note has rung out
       float m = 0;
       for (int k = 0; k < 6; ++k) m += pe[k];
       if (m < 0.002f) active = false;
     }
   }
+
+ private:
+  template <int TB>
+  inline void run(float* __restrict out, float* __restrict send, int n, float inv, float dt, float trem, float velGain) {
+    using namespace dsp;
+    constexpr int nph = TB == KT_GRAND ? 6 : (TB == KT_ORGAN ? 1 : (TB == KT_COUNT ? 0 : (TB == KT_KALIMBA ? 4 : 3)));
+    float lenv = env, latt = att, lclick = click, lt = t, lidx = idx;
+    float lph[6];
+    for (int k = 0; k < 6; ++k) lph[k] = ph[k];
+    const bool sus = held || sustained;
+    const float ldec = dec, lrel = rel, lidxDec = idxDec;
+    for (int i = 0; i < n; ++i) {
+      // amp attack ramp (just enough to avoid a click); once it is exactly 1.0 the update would be a no-op
+      if (latt < 1.f) latt += (1.f - latt) * 0.25f;  // 0.12 ms time constant: the key sounds on its first samples
+      float s = 0, g = 0;
+      if constexpr (TB == KT_EPIANO) {  // DX-ish tine: ratio 1 FM + a short bright "bell" partial
+        float m = sinLookup(lph[1]);
+        s = sinLookup(lph[0] + lidx * m * 0.16f);
+        s += 0.22f * vel * sinLookup(lph[2]) * lclick;  // tine "ping"
+        lph[0] += dt; lph[1] += dt; lph[2] += dt * 14.f;
+        lidx *= lidxDec;
+        lenv *= sus ? ldec : lrel;
+        g = 0.30f;
+      } else if constexpr (TB == KT_GRAND) {
+        static const float amp[6] = {1.f, 0.62f, 0.42f, 0.27f, 0.17f, 0.10f};
+        float bright = 0.55f + 0.45f * vel;
+        s = 0;
+        for (int k = 0; k < 6; ++k) {
+          float stretch = 1.f + 0.00022f * (float)((k + 1) * (k + 1));
+          s += sinLookup(lph[k]) * amp[k] * pe[k] * (k ? bright : 1.f);
+          lph[k] += dt * (float)(k + 1) * stretch;
+          pe[k] *= pd[k];
+        }
+        s += rng.bi() * 0.35f * vel * lclick * lclick;  // felt hammer thump
+        lenv *= sus ? 1.f : lrel;
+        g = 0.22f;
+      } else if constexpr (TB == KT_ORGAN) {
+        // 6 drawbars (16' 8' 4' 2-2/3' 2' 1-3/5' as 0.5 1 2 3 4 6 x f), all phase locked: only the 0.5 x phase is
+        // accumulated and the other five sines come from angle identities (2 table reads instead of 6).
+        float a = lph[0];
+        float sh = sinLookup(a), ch = sinLookup(a + 0.25f);
+        float s1 = 2.f * sh * ch, c1 = 1.f - 2.f * sh * sh;                  // sin / cos of the fundamental
+        float s2 = 2.f * s1 * c1, c2 = 1.f - 2.f * s1 * s1;                  // 2 x
+        float s3 = s1 * (3.f - 4.f * s1 * s1), c3 = c1 * (4.f * c1 * c1 - 3.f);  // 3 x
+        float s4 = 2.f * s2 * c2, s6 = 2.f * s3 * c3;
+        s = 0.40f * sh + 0.90f * s1 + 0.55f * s2 + 0.35f * s3 + 0.25f * s4 + 0.14f * s6;
+        lph[0] += dt * 0.5f;
+        s *= trem;
+        if (lclick > 0.02f) s += rng.bi() * 0.18f * lclick * lclick;
+        lenv *= sus ? 1.f : lrel;
+        g = 0.15f;
+      } else if constexpr (TB == KT_STAB) {
+        float a = 0;
+        for (int k = 0; k < 3; ++k) {
+          float d = dt * (1.f + (k - 1) * 0.0065f);
+          float p = lph[k];
+          a += 2.f * p - 1.f - polyblep(p, d);
+          lph[k] += d; if (lph[k] >= 1.f) lph[k] -= 1.f;
+        }
+        s = lp.lp(a * 0.42f);
+        lenv *= sus ? ldec : lrel;
+        g = 0.30f;
+      } else if constexpr (TB == KT_BELL) {
+        float m = sinLookup(lph[1]);
+        s = sinLookup(lph[0] + lidx * m * 0.16f) + 0.35f * sinLookup(lph[2]);
+        lph[0] += dt; lph[1] += dt * 3.5f; lph[2] += dt * 2.f;
+        lidx *= lidxDec;
+        lenv *= sus ? ldec : lrel;
+        g = 0.26f;
+      } else if constexpr (TB == KT_MARIMBA) {
+        s = sinLookup(lph[0]);
+        if (dt * 4.f < 0.45f) s += sinLookup(lph[1]) * 0.55f * lidx * pe[1];
+        if (dt * 10.f < 0.45f) s += sinLookup(lph[2]) * 0.35f * lidx * pe[2];
+        lph[0] += dt; lph[1] += dt * 4.f; lph[2] += dt * 10.f;
+        pe[1] *= pd[1]; pe[2] *= pd[2];
+        if (lclick > 0.02f) s += rng.bi() * 0.22f * vel * lclick * lclick * lclick;  // mallet knock
+        lenv *= ldec;
+        g = 0.50f;
+      } else if constexpr (TB == KT_KALIMBA) {
+        s = sinLookup(lph[0]) + 0.5f * sinLookup(lph[3]);
+        if (dt * 6.27f < 0.45f) s += sinLookup(lph[1]) * 0.55f * lidx * pe[1];
+        if (dt * 17.55f < 0.45f) s += sinLookup(lph[2]) * 0.30f * lidx * pe[2];
+        lph[0] += dt; lph[3] += dt * 1.0035f; lph[1] += dt * 6.27f; lph[2] += dt * 17.55f;
+        pe[1] *= pd[1]; pe[2] *= pd[2];
+        if (lclick > 0.02f) s += lp.lp(rng.bi()) * 0.9f * vel * lclick * lclick * lclick;  // thumb knock
+        lenv *= ldec;
+        g = 0.42f;
+      }
+      for (int k = 0; k < nph; ++k) { float& p = lph[k]; if (p >= 1.f) p -= (float)(int)p; }
+      // click is only read by EPIANO / GRAND / ORGAN: decaying it for the others only fed the denormal range after ~1 s
+      if constexpr (TB == KT_EPIANO || TB == KT_GRAND || TB == KT_ORGAN || TB == KT_MARIMBA || TB == KT_KALIMBA) lclick *= 0.9975f;
+      lt += inv;
+      float o = s * lenv * latt * g * velGain;
+      out[i] += o;
+      send[i] += o * 0.18f;
+    }
+    env = lenv; att = latt; click = lclick; t = lt; idx = lidx;
+    for (int k = 0; k < 6; ++k) ph[k] = lph[k];
+  }
+
+ public:
 };
 
 // ----------------------------------------------------------------------------------------
