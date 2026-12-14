@@ -1,6 +1,5 @@
-// 出どころ: ControlDeck ランチャー（souten-yd/M5BootLoader へ移す予定）の launcher/shim/cores3/launcher_shim.h を写した。StopWatch・CoreS3 共通（区画は開始位置 p<offset> で名乗り、像に目印を残す）。
-// アプリ側に入れる最小の部品（ControlDeck ランチャー用・CoreS3 版）。設計: docs/launcher-design.md 5 章・14 章。
-// StopWatch 版（../launcher_shim.h）と API は同じ。違いは「目印」: 像の中に kShimMark の文字列が残り、ランチャーは像を読んで
+// アプリ側に入れる最小の部品（ControlDeck ランチャー用・CoreS3 版）。設計: docs/design.md 5 章・14 章。
+// 旧 StopWatch 版と API は同じ（StopWatch・CoreS3 の共通）。追加は「目印」: 像の中に kShimMark の文字列が残り、ランチャーは像を読んで
 // 「ランチャーへ戻れるアプリか」を起動の前に判定する（目印の無いアプリは「戻れないアプリです」と確認してから起動する）。
 // 入れ方: このファイルをアプリの src/ へ写し、setup() の最初で launcher::begin("<id>", VERSION) を呼ぶ。begin() を呼ぶ限り目印は消えない。
 // ESP-IDF の rollback（CONFIG_APP_ROLLBACK_ENABLE）がある Arduino のアプリは、起動時に自分で「正常」と確認する（initArduino）ので、
@@ -30,7 +29,7 @@ inline void arm() {
 // 名乗りは区画ごとに NVS（cdlaunch の p<開始位置>）へ残る。USB で直に書いたアプリも、最初の起動でここに載る。
 inline void begin(const char *id, const char *version) {
   arm();
-  // 目印を volatile で読んで像に残す（ふつうの参照は定数に畳まれ、リンクの gc で文字列ごと消えた: 2026-12-06 ChaosWatch の bin に無かった）
+  // 目印を volatile で読んで像に残す（ふつうの参照は定数に畳まれ、リンクの gc で文字列ごと消えた: 実際にアプリの bin から消えた例がある）
   if (*(volatile const char *)kShimMark != 'C') return;
   const esp_partition_t *run = esp_ota_get_running_partition();
   if (!run || run->subtype < ESP_PARTITION_SUBTYPE_APP_OTA_MIN) return;
